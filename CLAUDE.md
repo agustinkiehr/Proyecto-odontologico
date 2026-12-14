@@ -11,12 +11,12 @@ Sitio estático en Vercel (proyecto `proyecto-odon`). Cada push a `main` se publ
 
 | Ruta | Archivo | Qué es |
 | --- | --- | --- |
-| `/` | `index.html` | Landing comercial |
-| `/app/` | `app/index.html` | La app (pantallas y modales) |
+| `/` | `app/index.html` | Ingreso y app (vía `vercel.json`; `/app/` también funciona) |
+| `/landing` | `landing/index.html` | Landing comercial |
 | | `app/js/app.js` | Núcleo: estado, vistas y acciones |
 | | `app/js/modulos.js` | Turnos, cobros, presupuesto por ítems conectado al odontograma, PIN, recetas, IHOS, sala de espera |
 | | `app/js/nube.js` | Ingreso, usuarios por clínica, invitaciones y guardado en Supabase |
-| `/app/?demo=1` | | Abre directo la clínica demo (queda solo en ese navegador) |
+| `/?demo=1` | | Abre directo la clínica demo (queda solo en ese navegador) |
 
 Sin build ni dependencias: Tailwind y supabase-js por CDN.
 
@@ -27,9 +27,9 @@ Sin build ni dependencias: Tailwind y supabase-js por CDN.
 - Tablas viejas (`clinic_workspaces`, `clinics`, `profiles`, `patients`, `treatments`, `appointments`) quedan sin uso; no borrarlas. Desde la pantalla "Tu usuario todavía no está en ninguna clínica" se puede recuperar un consultorio guardado en `clinic_workspaces`.
 
 ## Cómo dar de alta una clínica
-1. La persona de Dirección entra a `/app/` → "Crear consultorio".
+1. La persona de Dirección entra a la raíz del sitio → "Crear consultorio".
 2. En **Equipo y Horarios → Usuarios y accesos** invita por email y rol. Se genera un código.
-3. Cada invitado entra a `/app/` → "Tengo invitación", con ese email, una contraseña y el código.
+3. Cada invitado entra a la raíz del sitio → "Tengo invitación", con ese email, una contraseña y el código.
 
 ## Base para seguir
 Qué ofrece hoy, cómo trabajar y mejoras priorizadas: [docs/BASE.md](docs/BASE.md). Leerlo antes de prometer o sumar algo.

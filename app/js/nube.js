@@ -691,7 +691,7 @@ async function odtJoinWithCode(code, name) {
 // Crea la cuenta; si ya existía, entra con esa contraseña
 async function odtSignUpOrIn(email, pass) {
   const { data, error } = await sbClient.auth.signUp({
-    email, password: pass, options: { emailRedirectTo: window.location.origin + '/app/' }
+    email, password: pass, options: { emailRedirectTo: window.location.origin + '/' }
   });
   if (error && /already registered|already been registered/i.test(error.message)) {
     const r = await sbClient.auth.signInWithPassword({ email, password: pass });
@@ -787,7 +787,7 @@ async function handleSetupLegacy() {
 async function handleForgot(e) {
   e.preventDefault();
   const email = document.getElementById('forgot-email').value.trim().toLowerCase();
-  const { error } = await sbClient.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin + '/app/' });
+  const { error } = await sbClient.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin + '/' });
   if (error) return showAuthError(odtFriendlyError(error));
   showAuthInfo('Si ese email tiene cuenta, te llega un link para crear una contraseña nueva. Revisá también spam.');
 }
@@ -826,7 +826,7 @@ async function odtLoadTeam() {
 }
 
 function odtInviteMessage(inv) {
-  const url = window.location.origin + '/app/';
+  const url = window.location.origin + '/';
   return `Hola${inv.display_name ? ' ' + inv.display_name : ''}! Te sumé a ${state.clinicProfile?.name || 'la clínica'} en OdontOS.\n\n1. Entrá a ${url}\n2. Tocá "Tengo invitación"\n3. Usá este email: ${inv.email}\n4. Elegí una contraseña y poné el código: ${inv.code}`;
 }
 
@@ -894,7 +894,7 @@ function renderAccesosSection() {
           </select>
           <button type="submit" class="md:col-span-2 px-3 py-2 rounded-lg bg-blue-600 text-white font-semibold">+ Invitar</button>
         </form>
-        <p class="text-[11px] text-slate-400">La persona entra en ${odtEsc(window.location.origin)}/app/ → "Tengo invitación", con ese email y el código. El código sirve una sola vez.</p>
+        <p class="text-[11px] text-slate-400">La persona entra en ${odtEsc(window.location.origin)} → "Tengo invitación", con ese email y el código. El código sirve una sola vez.</p>
       ` : `<p class="text-[11px] text-slate-400">Solo Dirección puede invitar personas o cambiar permisos.</p>`}
     </div>`;
 }
