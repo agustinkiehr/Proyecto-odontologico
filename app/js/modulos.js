@@ -234,7 +234,7 @@ window.saveEditedAppointment = function(e) {
   ap.duration = Number(document.getElementById('et-duration').value);
   ap.chair = document.getElementById('et-chair').value;
   const newStatus = document.getElementById('et-status').value;
-  if (newStatus === 'en_sala' && ap.status !== 'en_sala') ap.arrivedAt = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+  if (newStatus === 'en_sala' && ap.status !== 'en_sala') ap.arrivedAt = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
   ap.status = newStatus;
   ap.doctor = document.getElementById('et-doctor').value;
   ap.labStatus = document.getElementById('et-lab').value;

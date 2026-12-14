@@ -554,7 +554,7 @@ function markArrived(apptId) {
   const ap = state.appointments.find(a => a.id === apptId);
   if (!ap) return;
   ap.status = 'en_sala';
-  ap.arrivedAt = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+  ap.arrivedAt = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
   saveState();
   render();
 }

@@ -282,7 +282,7 @@ async function syncNow() {
     sync.failures = 0;
     sync.lastSavedAt = new Date();
     odtWriteCache();
-    setSyncStatus('ok', 'Guardado en la nube · ' + sync.lastSavedAt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }));
+    setSyncStatus('ok', 'Guardado en la nube · ' + sync.lastSavedAt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }));
   } catch (err) {
     sync.failures++;
     const wait = Math.min(60, 5 * sync.failures);
