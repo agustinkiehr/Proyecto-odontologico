@@ -24,12 +24,15 @@ Sin build ni dependencias: Tailwind y supabase-js por CDN.
 - `odt_clinics`, `odt_members` (rol: `director`, `profesional`, `secretaria`), `odt_invites` (código de 8 letras, un solo uso).
 - `odt_items`: cada paciente, turno, cobro, etc. es una fila con `version`. Se escribe solo con la función `odt_save_items`, que no pisa una versión más nueva: el navegador combina los cambios campo por campo.
 - Las placas Rx se guardan como ítems aparte (`kind = 'rx'`) para que guardar un paciente no suba todas sus imágenes.
-- Tablas viejas (`clinic_workspaces`, `clinics`, `profiles`, `patients`, `treatments`, `appointments`) quedan sin uso. Desde la pantalla "Tu usuario todavía no está en ninguna clínica" se puede recuperar un consultorio guardado en `clinic_workspaces`.
+- Tablas viejas (`clinic_workspaces`, `clinics`, `profiles`, `patients`, `treatments`, `appointments`) quedan sin uso; no borrarlas. Desde la pantalla "Tu usuario todavía no está en ninguna clínica" se puede recuperar un consultorio guardado en `clinic_workspaces`.
 
 ## Cómo dar de alta una clínica
 1. La persona de Dirección entra a `/app/` → "Crear consultorio".
 2. En **Equipo y Horarios → Usuarios y accesos** invita por email y rol. Se genera un código.
 3. Cada invitado entra a `/app/` → "Tengo invitación", con ese email, una contraseña y el código.
+
+## Base para seguir
+Qué ofrece hoy, cómo trabajar y mejoras priorizadas: [docs/BASE.md](docs/BASE.md). Leerlo antes de prometer o sumar algo.
 
 ## Reglas para editar
 - **No reemplazar archivos enteros** con una versión generada aparte: así se perdieron recetas, IHOS y Dental Scan en noviembre. Pedir cambios puntuales.
