@@ -386,7 +386,8 @@ function odtNotifyArrivals(beforeJson) {
     (state.appointments || []).forEach(a => {
       if (a.status === 'en_sala' && before.get(a.id) !== 'en_sala') {
         const p = getPatientById(a.patientId);
-        const mine = state.role !== 'secretaria';
+        const me = currentSession?.displayName;
+        const mine = state.role === 'director' || (state.role === 'profesional' && (!me || !a.doctor || a.doctor === me));
         if (mine) odtToast(`🔔 Llegó ${p ? p.name : 'un paciente'} · ${a.time} hs · ${a.chair || ''}`, 'ok');
       }
     });
@@ -896,6 +897,42 @@ function renderAccesosSection() {
         <p class="text-[11px] text-slate-400">La persona entra en ${odtEsc(window.location.origin)}/app/ → "Tengo invitación", con ese email y el código. El código sirve una sola vez.</p>
       ` : `<p class="text-[11px] text-slate-400">Solo Dirección puede invitar personas o cambiar permisos.</p>`}
     </div>`;
+}
+
+function renderClinicProfileCard() {
+  const cp = state.clinicProfile || {};
+  const f = (id, label, val, ph) => `
+    <label class="block"><span class="block text-[11px] font-medium text-slate-600 mb-1">${label}</span>
+    <input id="${id}" value="${odtEsc(val || '')}" placeholder="${ph}" class="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs" /></label>`;
+  return `
+    <form onsubmit="saveClinicProfile(event)" class="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3 shadow-2xs">
+      <div>
+        <h2 class="font-bold text-slate-900">🏥 Datos de la clínica</h2>
+        <p class="text-xs text-slate-500">Salen en recetas, órdenes, presupuestos y certificados.</p>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        ${f('cp-name', 'Nombre', cp.name, 'Clínica Dental …')}
+        ${f('cp-address', 'Dirección', cp.address, 'Calle 1234 · Mar del Plata')}
+        ${f('cp-phone', 'Teléfono', cp.phone, '(0223) 000-0000')}
+        ${f('cp-owner', 'Profesional titular', cp.ownerDoctor, 'Dra. …')}
+        ${f('cp-license', 'Matrícula del titular', cp.license, 'M.P. …')}
+        <div class="flex items-end"><button type="submit" class="w-full px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Guardar datos</button></div>
+      </div>
+    </form>`;
+}
+
+async function saveClinicProfile(e) {
+  e.preventDefault();
+  const v = id => document.getElementById(id).value.trim();
+  state.clinicProfile = { ...(state.clinicProfile || {}), name: v('cp-name') || state.clinicProfile?.name, address: v('cp-address'), phone: v('cp-phone'), ownerDoctor: v('cp-owner'), license: v('cp-license') };
+  saveState();
+  if (currentSession?.isCloud && state.clinicProfile.name !== currentSession.clinicName) {
+    await sbClient.rpc('odt_rename_clinic', { p_clinic: currentSession.clinicId, p_name: state.clinicProfile.name });
+    currentSession.clinicName = state.clinicProfile.name;
+  }
+  document.getElementById('sidebar-clinic-name').textContent = state.clinicProfile.name;
+  odtToast('Datos de la clínica guardados.', 'ok');
+  render();
 }
 
 async function odtSendInvite(e) {

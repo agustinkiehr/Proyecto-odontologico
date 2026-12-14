@@ -69,6 +69,7 @@
               <label class="block font-medium text-slate-700 mb-1">Estado de Asistencia</label>
               <select id="et-status" class="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white font-semibold">
                 <option value="confirmado">🔵 Confirmado / En agenda</option>
+                <option value="en_sala">🟡 Llegó · En sala de espera</option>
                 <option value="atendido">🟢 Atendido en sillón</option>
                 <option value="ausente">🔴 Ausente sin aviso</option>
                 <option value="cancelado">⚪ Cancelado / A reprogramar</option>
@@ -232,7 +233,9 @@ window.saveEditedAppointment = function(e) {
   ap.time = document.getElementById('et-time').value;
   ap.duration = Number(document.getElementById('et-duration').value);
   ap.chair = document.getElementById('et-chair').value;
-  ap.status = document.getElementById('et-status').value;
+  const newStatus = document.getElementById('et-status').value;
+  if (newStatus === 'en_sala' && ap.status !== 'en_sala') ap.arrivedAt = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+  ap.status = newStatus;
   ap.doctor = document.getElementById('et-doctor').value;
   ap.labStatus = document.getElementById('et-lab').value;
   ap.task = document.getElementById('et-task').value.trim();
@@ -269,6 +272,7 @@ window.renderAgendaView = function() {
   const rangeTitle = `${weekDays[0].label} al ${weekDays[5].label}`;
 
   const statusColor = (st) => {
+    if (st === 'en_sala') return 'bg-amber-400 hover:bg-amber-500 text-slate-900 ring-2 ring-amber-200';
     if (st === 'atendido') return 'bg-emerald-600 hover:bg-emerald-700 text-white';
     if (st === 'ausente') return 'bg-rose-600 hover:bg-rose-700 text-white';
     if (st === 'cancelado') return 'bg-slate-300 hover:bg-slate-400 text-slate-700 line-through';
@@ -805,9 +809,11 @@ window.renderPacienteDetailView = function() {
               { id: 'presupuesto', label: `💳 Presupuesto (${openQuoteCount})` },
               { id: 'evoluciones', label: `📋 Evoluciones y Voz (${p.evolutions.length})` },
               { id: 'ficha', label: '🩺 Ficha Médica' },
+              { id: 'estomatologico', label: '🔍 Estomatológico + IHOS', hideFor: 'secretaria' },
+              { id: 'recetas', label: `💊 Recetas Rp/ (${(p.recetas || []).length})`, hideFor: 'secretaria' },
               { id: 'especialidades', label: '🔬 Endo · Perio · Implantes' },
               { id: 'estudios', label: `🩻 Placas Rx (${(p.rxImages || []).length})` }
-            ].map(t => `<button onclick="switchPatientTab('${t.id}')" class="px-3.5 py-2 rounded-xl font-semibold ${state.patientSubTab === t.id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">${t.label}</button>`).join('')}
+            ].filter(t => t.hideFor !== state.role).map(t => `<button onclick="switchPatientTab('${t.id}')" class="px-3.5 py-2 rounded-xl font-semibold ${state.patientSubTab === t.id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">${t.label}</button>`).join('')}
           </div>
           <button onclick="sendDetailedBudgetWhatsApp()" class="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
             📲 Enviar Presupuesto (${formatARS(fin.pendingEstimate)})
@@ -821,7 +827,9 @@ window.renderPacienteDetailView = function() {
         ${state.patientSubTab === 'evoluciones' ? renderEvolucionesTab(p) : ''}
         ${state.patientSubTab === 'ficha' ? renderFichaMedicaTab(p) : ''}
         ${state.patientSubTab === 'especialidades' ? renderEspecialidadesTab(p) : ''}
-        ${state.patientSubTab === 'estudios' ? renderEstudiosRxTab(p) : ''}
+        ${state.patientSubTab === 'estudios' ? renderImagingOrdersPanel(p) + renderEstudiosRxTab(p) : ''}
+        ${state.patientSubTab === 'estomatologico' ? renderEstomatologicoTab(p) : ''}
+        ${state.patientSubTab === 'recetas' ? renderRecetasTab(p) : ''}
       </div>
     </div>
   `;
@@ -898,3 +906,298 @@ window.confirmPinModal = function() {
     render();
   }
 };
+
+
+// =========================================================================
+// RECETAS Rp/ (recuperado de la versión del 30/10, ahora guardado en la ficha)
+// =========================================================================
+const RECETAS_COMBOS = [
+  { id: 'c1', droga: 'Amoxicilina 875 mg + Ác. Clavulánico 125 mg', comp: 'Amoxicilina / Clavulanato · Envase × 14 comp.', dosis: '1 comprimido cada 12 hs durante 7 días', ind: 'Tratamiento de infección odontogénica aguda.' },
+  { id: 'c2', droga: 'Clindamicina 300 mg', comp: 'Clindamicina Clorhidrato · Envase × 16 cápsulas', dosis: '1 cápsula cada 8 hs durante 7 días', ind: 'Antibiótico de elección en alérgicos a Penicilina.' },
+  { id: 'c3', droga: 'Ibuprofeno 600 mg', comp: 'Ibuprofeno · Envase × 10 comp.', dosis: '1 comprimido cada 8 hs si hay dolor (máx. 3 días)', ind: 'Tomar con comida.' },
+  { id: 'c4', droga: 'Ketorolac Trometamina 10 mg Sublingual', comp: 'Ketorolac SL · Envase × 10 comp.', dosis: '1 comprimido sublingual cada 8 hs si hay dolor (máx. 3 días)', ind: 'Analgesia post-endodoncia o exodoncia.' },
+  { id: 'c5', droga: 'Digluconato de Clorhexidina 0,12% Colutorio', comp: 'Solución bucal × 250 ml', dosis: '15 ml en buches de 30 seg cada 12 hs durante 10 días', ind: 'No comer ni beber por 30 minutos después.' }
+];
+
+function odtDoctorForDocs() {
+  const name = odtCurrentDoctorName();
+  const t = (state.team || []).find(d => d.name === name);
+  return { name, license: t?.license || (name === state.clinicProfile?.ownerDoctor ? state.clinicProfile?.license : '') || '', specialty: t?.specialty || '' };
+}
+function odtPenicillinAllergy(p) {
+  return /penicil|amoxi/i.test([p.alerts?.customText, ...(p.systemic || []), p.permanentNote].join(' '));
+}
+
+let recetaSelId = null;
+function renderRecetasTab(p) {
+  if (!p.recetas) p.recetas = [];
+  const sel = p.recetas.find(r => r.id === recetaSelId) || p.recetas[0] || null;
+  const allergy = odtPenicillinAllergy(p);
+  const doc = odtDoctorForDocs();
+  return `
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div class="lg:col-span-5 space-y-4">
+        ${allergy ? `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">⚠️ La ficha menciona alergia a Penicilina / Amoxicilina. Revisá antes de indicar betalactámicos.</div>` : ''}
+        <form onsubmit="saveReceta(event)" class="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-2.5 text-xs shadow-2xs">
+          <h3 class="font-bold text-sm text-slate-900">💊 Nueva receta Rp/</h3>
+          <p class="text-[11px] text-slate-500">Firma: ${odtEsc(doc.name)} ${doc.license ? '· ' + odtEsc(doc.license) : ''}</p>
+          <select onchange="fillRecetaCombo(this.value)" class="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white">
+            <option value="">Elegir un combo frecuente…</option>
+            ${RECETAS_COMBOS.map(c => `<option value="${c.id}">${c.droga}</option>`).join('')}
+          </select>
+          <input id="rx-droga" required placeholder="Medicamento / droga" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          <input id="rx-comp" placeholder="Presentación y cantidad" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          <input id="rx-dosis" required placeholder="Posología (ej: 1 comprimido cada 8 hs por 7 días)" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          <input id="rx-ind" placeholder="Indicaciones adicionales" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          <input id="rx-trat" placeholder="Tratamiento asociado (opcional)" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          <button type="submit" class="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold">Generar receta</button>
+        </form>
+        <div class="bg-white rounded-2xl border border-slate-200/90 p-4 space-y-2 shadow-2xs">
+          <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Recetas emitidas (${p.recetas.length})</p>
+          ${p.recetas.length === 0 ? '<p class="text-xs text-slate-400">Todavía no hay recetas.</p>' : p.recetas.map(r => `
+            <button onclick="recetaSelId='${r.id}'; render();" class="w-full text-left p-2.5 rounded-xl border ${sel && sel.id === r.id ? 'border-blue-400 bg-blue-50/50' : 'border-slate-200 hover:bg-slate-50'}">
+              <span class="block text-xs font-semibold text-slate-800">${odtEsc(r.droga)}</span>
+              <span class="block text-[11px] text-slate-500">${odtEsc(r.fecha)} · ${odtEsc(r.pro)}</span>
+            </button>`).join('')}
+        </div>
+      </div>
+      <div class="lg:col-span-7">
+        ${sel ? `
+          <div class="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs space-y-4">
+            <div class="flex flex-wrap justify-between items-center gap-2">
+              <span class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Vista previa</span>
+              <div class="flex gap-2">
+                <button onclick="printReceta('${sel.id}')" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold">🖨️ Imprimir / PDF</button>
+                <button onclick="sendRecetaWhatsApp('${sel.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold">📲 WhatsApp</button>
+                <button onclick="deleteReceta('${sel.id}')" class="px-2 py-1.5 text-xs text-rose-600 hover:underline">Anular</button>
+              </div>
+            </div>
+            ${recetaSheetHtml(p, sel)}
+          </div>` : `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-xs text-slate-400">Generá una receta para ver la hoja membretada.</div>`}
+      </div>
+    </div>`;
+}
+function fillRecetaCombo(id) {
+  const c = RECETAS_COMBOS.find(x => x.id === id);
+  if (!c) return;
+  document.getElementById('rx-droga').value = c.droga;
+  document.getElementById('rx-comp').value = c.comp;
+  document.getElementById('rx-dosis').value = c.dosis;
+  document.getElementById('rx-ind').value = c.ind;
+}
+function saveReceta(e) {
+  e.preventDefault();
+  const p = getPatientById(state.activePatientId);
+  const droga = document.getElementById('rx-droga').value.trim();
+  if (odtPenicillinAllergy(p) && /amoxi|penicil|ampicil|cefalex/i.test(droga) && !confirm('La ficha menciona alergia a Penicilina. ¿Emitir igual?')) return;
+  const doc = odtDoctorForDocs();
+  if (!p.recetas) p.recetas = [];
+  const r = {
+    id: 'rp_' + Date.now().toString(36),
+    fecha: new Date().toLocaleDateString('es-AR'),
+    droga,
+    comp: document.getElementById('rx-comp').value.trim(),
+    dosis: document.getElementById('rx-dosis').value.trim(),
+    ind: document.getElementById('rx-ind').value.trim(),
+    trat: document.getElementById('rx-trat').value.trim(),
+    pro: doc.name, mat: doc.license, esp: doc.specialty
+  };
+  p.recetas.unshift(r);
+  recetaSelId = r.id;
+  saveState();
+  render();
+}
+function deleteReceta(id) {
+  if (!confirm('¿Anular esta receta? Se borra de la ficha.')) return;
+  const p = getPatientById(state.activePatientId);
+  p.recetas = (p.recetas || []).filter(r => r.id !== id);
+  saveState();
+  render();
+}
+function recetaSheetHtml(p, r) {
+  const cp = state.clinicProfile || {};
+  return `
+    <div style="font-family:Inter,sans-serif;border:1px solid #CBD5E1;border-radius:16px;padding:28px;color:#0F172A;max-width:680px;margin:0 auto;">
+      <div style="display:flex;justify-content:space-between;gap:12px;border-bottom:2px solid #0F172A;padding-bottom:14px;margin-bottom:14px;">
+        <div>
+          <div style="font-size:18px;font-weight:700;">${odtEsc(cp.name || '')}</div>
+          <div style="font-size:13px;font-weight:600;color:#1D4ED8;margin-top:2px;">${odtEsc(r.pro)}</div>
+          ${r.esp ? `<div style="font-size:11px;color:#475569;">${odtEsc(r.esp)}</div>` : ''}
+          ${r.mat ? `<div style="font-size:11px;color:#475569;">Matrícula: ${odtEsc(r.mat)}</div>` : ''}
+          ${cp.address || cp.phone ? `<div style="font-size:11px;color:#64748B;">${odtEsc([cp.address, cp.phone].filter(Boolean).join(' · '))}</div>` : ''}
+        </div>
+        <div style="text-align:right;font-size:12px;"><strong>${odtEsc(r.fecha)}</strong></div>
+      </div>
+      <div style="font-size:12px;padding-bottom:10px;border-bottom:1px solid #E2E8F0;">
+        <strong>Paciente:</strong> ${odtEsc(p.name)} &nbsp; <strong>DNI:</strong> ${odtEsc(p.dni || '—')} &nbsp; <strong>Cobertura:</strong> ${odtEsc(p.insurance || 'Particular')}
+        ${r.trat ? `<div style="margin-top:4px;"><strong>Tratamiento:</strong> ${odtEsc(r.trat)}</div>` : ''}
+      </div>
+      <div style="font-size:30px;font-weight:700;font-style:italic;margin:14px 0 6px;">Rp/</div>
+      <div style="font-size:15px;font-weight:700;">${odtEsc(r.droga)}</div>
+      ${r.comp ? `<div style="font-size:12px;color:#475569;margin-top:2px;">${odtEsc(r.comp)}</div>` : ''}
+      <div style="margin-top:12px;padding:10px 12px;background:#F8FAFC;border-left:3px solid #2563EB;font-size:12.5px;">
+        <strong>Indicaciones:</strong> ${odtEsc(r.dosis)}${r.ind ? `<br><span style="color:#475569;">${odtEsc(r.ind)}</span>` : ''}
+      </div>
+      <div style="margin-top:48px;display:flex;justify-content:flex-end;">
+        <div style="text-align:center;border-top:1px solid #0F172A;padding-top:6px;min-width:220px;font-size:11px;">
+          ${odtEsc(r.pro)}${r.mat ? ' · ' + odtEsc(r.mat) : ''}<br>Firma y sello
+        </div>
+      </div>
+    </div>`;
+}
+function printReceta(id) {
+  const p = getPatientById(state.activePatientId);
+  const r = (p.recetas || []).find(x => x.id === id);
+  if (r) printHtmlSheet(recetaSheetHtml(p, r));
+}
+function sendRecetaWhatsApp(id) {
+  const p = getPatientById(state.activePatientId);
+  const r = (p.recetas || []).find(x => x.id === id);
+  if (!r) return;
+  const text = `Hola ${p.name.split(' ')[0]}! Te dejo la indicación de ${state.clinicProfile?.name || 'la clínica'}:\n\n*Rp/ ${r.droga}*${r.comp ? '\n' + r.comp : ''}\n${r.dosis}${r.ind ? '\n' + r.ind : ''}\n\n${r.pro}${r.mat ? ' · ' + r.mat : ''}`;
+  window.open(`https://wa.me/${p.phone || ''}?text=${encodeURIComponent(text)}`, '_blank');
+}
+
+// =========================================================================
+// EXAMEN ESTOMATOLÓGICO POR EXCEPCIÓN + IHOS (recuperado de la versión del 30/10)
+// =========================================================================
+const EST_STRUCTS = [
+  { k: 'labios', n: 'Labios', sug: 'Ej: queilitis angular leve' },
+  { k: 'surcos', n: 'Surcos vestibulares', sug: 'Ej: fondo de surco reducido' },
+  { k: 'lengua', n: 'Lengua', sug: 'Ej: saburral / indentación lateral' },
+  { k: 'encia', n: 'Encía', sug: 'Ej: gingivitis marginal anteroinferior' },
+  { k: 'frenillos', n: 'Frenillos', sug: 'Ej: inserción baja de frenillo labial' },
+  { k: 'paladar', n: 'Paladar', sug: 'Ej: paladar ojival' },
+  { k: 'mucosa', n: 'Mucosa yugal', sug: 'Ej: línea alba marcada' },
+  { k: 'piso', n: 'Piso de boca', sug: 'Ej: sin particularidades' }
+];
+const IHOS_TEETH = ['16 (55)', '11 (51)', '26 (65)', '46 (85)', '31 (71)', '36 (75)'];
+
+function odtEnsureEstoma(p) {
+  if (!p.estoma) p.estoma = {};
+  EST_STRUCTS.forEach(s => { if (!p.estoma[s.k]) p.estoma[s.k] = { ok: true, obs: '' }; });
+  if (!p.ihos) p.ihos = { pdb: [0, 0, 0, 0, 0, 0], pdd: [0, 0, 0, 0, 0, 0], date: null };
+}
+function ihosValues(p) {
+  const avg = arr => arr.reduce((a, b) => a + Number(b || 0), 0) / 6;
+  const pdb = avg(p.ihos.pdb), pdd = avg(p.ihos.pdd), total = pdb + pdd;
+  const sem = total <= 1.2 ? ['bg-emerald-50 text-emerald-700 border-emerald-200', 'Higiene adecuada (0,0 a 1,2)']
+    : total <= 3 ? ['bg-amber-50 text-amber-800 border-amber-200', 'Higiene regular · indicar tartrectomía (1,3 a 3,0)']
+    : ['bg-rose-50 text-rose-700 border-rose-200', 'Higiene deficiente · indicar periodoncia (3,1 a 6,0)'];
+  return { pdb: pdb.toFixed(2), pdd: pdd.toFixed(2), total: total.toFixed(2), totalNum: total, sem };
+}
+function renderEstomatologicoTab(p) {
+  odtEnsureEstoma(p);
+  const v = ihosValues(p);
+  const readOnly = state.role === 'secretaria';
+  const cell = (type, i) => `
+    <div class="p-2 rounded-xl border border-slate-200 bg-white text-center">
+      <span class="block text-[11px] font-bold text-slate-700 mb-1">${IHOS_TEETH[i]}</span>
+      <div class="flex justify-center gap-1">
+        ${[0, 1, 2, 3].map(n => `<button ${readOnly ? 'disabled' : ''} onclick="setIhos('${type}', ${i}, ${n})" class="w-7 h-7 rounded-lg text-xs font-bold ${p.ihos[type][i] === n ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">${n}</button>`).join('')}
+      </div>
+    </div>`;
+  return `
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div class="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3 shadow-2xs">
+        <div>
+          <h3 class="font-bold text-sm text-slate-900">🔍 Examen estomatológico (por excepción)</h3>
+          <p class="text-[11px] text-slate-500">Todo figura Normal. Tocá una estructura solo si tiene un hallazgo.</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          ${EST_STRUCTS.map(st => { const e = p.estoma[st.k]; return `
+            <div class="p-3 rounded-xl border ${e.ok ? 'border-slate-200' : 'border-amber-300 bg-amber-50/50'}">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-slate-800">${st.n}</span>
+                <button ${readOnly ? 'disabled' : ''} onclick="toggleEstoma('${st.k}')" class="px-2 py-0.5 rounded-lg text-[11px] font-semibold ${e.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-200 text-amber-900'}">${e.ok ? 'Normal' : 'Con hallazgo'}</button>
+              </div>
+              ${e.ok ? '' : `<input ${readOnly ? 'disabled' : ''} value="${odtEsc(e.obs)}" onchange="setEstomaObs('${st.k}', this.value)" placeholder="${st.sug}" class="mt-2 w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white" />`}
+            </div>`; }).join('')}
+        </div>
+      </div>
+      <div class="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3 shadow-2xs">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-sm text-slate-900">🪥 Índice de Higiene Oral Simplificado (IHOS)</h3>
+            <p class="text-[11px] text-slate-500">Marcá de 0 a 3 en los 6 dientes testigo. ${p.ihos.date ? 'Último registro: ' + odtEsc(p.ihos.date) : ''}</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full border text-xs font-bold ${v.sem[0]}">IHOS ${v.total}</span>
+        </div>
+        <p class="text-[11px] font-semibold text-slate-500 uppercase">Placa blanda (PDB) · promedio ${v.pdb}</p>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">${[0, 1, 2, 3, 4, 5].map(i => cell('pdb', i)).join('')}</div>
+        <p class="text-[11px] font-semibold text-slate-500 uppercase pt-1">Placa dura / cálculo (PDD) · promedio ${v.pdd}</p>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">${[0, 1, 2, 3, 4, 5].map(i => cell('pdd', i)).join('')}</div>
+        <div class="p-3 rounded-xl border ${v.sem[0]} flex flex-wrap items-center justify-between gap-2 text-xs">
+          <strong>${v.sem[1]}</strong>
+          ${v.totalNum > 1.2 && !readOnly ? `<button onclick="addTartrectomiaToQuote()" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">+ Sumar tartrectomía al presupuesto</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+}
+function toggleEstoma(k) { const p = getPatientById(state.activePatientId); odtEnsureEstoma(p); p.estoma[k].ok = !p.estoma[k].ok; saveState(); render(); }
+function setEstomaObs(k, val) { const p = getPatientById(state.activePatientId); odtEnsureEstoma(p); p.estoma[k].obs = val; saveState(); }
+function setIhos(type, i, n) {
+  const p = getPatientById(state.activePatientId); odtEnsureEstoma(p);
+  p.ihos[type][i] = n; p.ihos.date = new Date().toLocaleDateString('es-AR');
+  saveState(); render();
+}
+function addTartrectomiaToQuote() {
+  const p = getPatientById(state.activePatientId);
+  const c = odtCatalogItem('05.01') || { code: '05.01', name: 'Tartrectomía y profilaxis por ultrasonido', price: 45000, lab: 0 };
+  if (!p.quoteItems) p.quoteItems = [];
+  if (p.quoteItems.some(q => q.code === c.code && q.status !== 'realizado')) return alert('La tartrectomía ya está en el presupuesto.');
+  p.quoteItems.push({ id: 'qi_' + Date.now().toString(36), tooth: 'Gral', code: c.code, name: c.name, lab: c.lab || 0, price: Number(c.price || 0), status: 'pendiente' });
+  saveState();
+  odtToast('Tartrectomía sumada al presupuesto.', 'ok');
+  render();
+}
+
+// =========================================================================
+// ÓRDENES DE ESTUDIOS (Dental Scan): quedan registradas en la ficha
+// y avisan si todavía no se cargó la placa.
+// =========================================================================
+function odtRegisterImagingOrder() {
+  const p = getPatientById(state.activePatientId);
+  if (!p) return;
+  const studies = Array.from(document.querySelectorAll('.ds-check:checked')).map(c => c.value);
+  if (!studies.length) return;
+  if (!p.imagingOrders) p.imagingOrders = [];
+  const zone = document.getElementById('ds-zone').value.trim();
+  const diag = document.getElementById('ds-diag').value.trim();
+  const today = new Date().toLocaleDateString('es-AR');
+  const dup = p.imagingOrders.find(o => o.date === today && o.studies.join('|') === studies.join('|') && o.zone === zone);
+  if (dup) return;
+  p.imagingOrders.unshift({ id: 'io_' + Date.now().toString(36), date: today, ts: Date.now(), studies, zone, diag, doctor: odtCurrentDoctorName(), status: 'pedida' });
+  saveState();
+}
+function renderImagingOrdersPanel(p) {
+  const orders = p.imagingOrders || [];
+  if (!orders.length) return '';
+  const lastRxTs = Math.max(0, ...(p.rxImages || []).map(r => Number(String(r.id).replace(/\D/g, '').slice(0, 13)) || 0));
+  return `
+    <div class="bg-white rounded-2xl border border-slate-200/90 p-4 mb-5 space-y-2 shadow-2xs">
+      <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Órdenes de estudios pedidas</p>
+      ${orders.map(o => {
+        const pending = o.status !== 'recibida' && lastRxTs < (o.ts || 0);
+        return `<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl ${pending ? 'bg-amber-50 border border-amber-200' : 'bg-slate-50 border border-slate-200'} text-xs">
+          <span><strong>${odtEsc(o.date)}</strong> · ${odtEsc(o.studies.join(' + '))}${o.zone ? ' · ' + odtEsc(o.zone) : ''} <span class="text-slate-500">(${odtEsc(o.doctor || '')})</span></span>
+          ${pending ? `<span class="flex items-center gap-2"><span class="font-semibold text-amber-800">Falta cargar la placa</span><button onclick="markImagingReceived('${o.id}')" class="px-2 py-1 rounded-lg border border-amber-300 bg-white">Marcar recibida</button></span>` : '<span class="font-semibold text-emerald-700">✓ Recibida</span>'}
+        </div>`;
+      }).join('')}
+    </div>`;
+}
+function markImagingReceived(id) {
+  const p = getPatientById(state.activePatientId);
+  const o = (p.imagingOrders || []).find(x => x.id === id);
+  if (o) { o.status = 'recibida'; saveState(); render(); }
+}
+// Al imprimir o mandar la orden, queda registrada en la ficha del paciente
+(function hookImagingOrders() {
+  const wrap = name => {
+    const orig = window[name];
+    if (typeof orig !== 'function') return;
+    window[name] = function(...args) { odtRegisterImagingOrder(); return orig.apply(this, args); };
+  };
+  wrap('printCleanDentalScan');
+  wrap('sendDentalScanWhatsApp');
+})();

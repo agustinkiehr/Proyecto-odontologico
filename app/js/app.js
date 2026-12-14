@@ -543,6 +543,29 @@ function guardUnsavedChanges() {
 // =========================================================================
 // HELPERS FINANCIEROS Y DE FECHA REAL
 // =========================================================================
+function formatDateAR(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso || '';
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return `${d}/${m}`;
+}
+
+// Recepción avisa que el paciente llegó: le aparece al profesional en su pantalla
+function markArrived(apptId) {
+  const ap = state.appointments.find(a => a.id === apptId);
+  if (!ap) return;
+  ap.status = 'en_sala';
+  ap.arrivedAt = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+  saveState();
+  render();
+}
+function markAttended(apptId) {
+  const ap = state.appointments.find(a => a.id === apptId);
+  if (!ap) return;
+  ap.status = 'atendido';
+  saveState();
+  openPatientDetail(ap.patientId, 'odontograma');
+}
+
 function formatARS(num) {
   return '$ ' + Number(num || 0).toLocaleString('es-AR');
 }
@@ -640,8 +663,17 @@ function updateHeaderAndBadges() {
   }
 }
 
+// En el celular el menú se abre y se cierra con el botón ☰
+function toggleMobileNav(force) {
+  ['side-nav', 'side-footer'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('hidden', force === undefined ? !el.classList.contains('hidden') : !force);
+  });
+}
+
 function navigate(view) {
   if (!guardUnsavedChanges()) return;
+  if (window.innerWidth < 768) toggleMobileNav(false);
   state.currentView = view;
   saveState();
   render();
@@ -686,6 +718,11 @@ function renderInicioView() {
     if (p.lastVisitDays >= 180) recallPatients.push(p);
   });
 
+  const upcomingAppts = (state.appointments || [])
+    .filter(a => a.date >= TODAY_ISO && a.status !== 'cancelado' && a.status !== 'ausente')
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
+    .slice(0, 8);
+  const waiting = (state.appointments || []).filter(a => a.date === TODAY_ISO && a.status === 'en_sala');
   const labReceived = (state.labOrders || []).filter(l => l.status === 'en_clinica').length;
   const labPending = (state.labOrders || []).filter(l => l.status === 'pendiente').length;
 
@@ -775,8 +812,17 @@ function renderInicioView() {
             <h2 class="font-bold text-sm text-slate-900">Próximos turnos agendados</h2>
             <button onclick="navigate('agenda')" class="text-xs font-semibold text-blue-600 hover:underline">Abrir grilla semanal →</button>
           </div>
+          ${waiting.length ? `
+            <div class="px-5 py-3 bg-amber-50 border-b border-amber-200 space-y-2">
+              <p class="text-[11px] font-bold text-amber-800 uppercase tracking-wide">🪑 Sala de espera (${waiting.length})</p>
+              ${waiting.map(a => { const wp = getPatientById(a.patientId); return `
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span><strong>${wp ? wp.name : 'Paciente'}</strong> · ${a.time} hs · ${a.chair || ''} · ${a.doctor || ''} <span class="text-amber-700">(llegó ${a.arrivedAt || ''})</span></span>
+                  ${state.role !== 'secretaria' ? `<button onclick="markAttended('${a.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold">Pasar al sillón</button>` : ''}
+                </div>`; }).join('')}
+            </div>` : ''}
           <div class="divide-y divide-slate-100">
-            ${state.appointments.length === 0 ? '<p class="p-6 text-xs text-slate-400 text-center">No hay turnos cargados todavía.</p>' : state.appointments.slice(0, 6).map(ap => {
+            ${upcomingAppts.length === 0 ? '<p class="p-6 text-xs text-slate-400 text-center">No hay turnos próximos.</p>' : upcomingAppts.map(ap => {
               const pt = getPatientById(ap.patientId);
               if (!pt) return '';
               const labBadge = ap.labStatus === 'en_clinica'
@@ -787,9 +833,9 @@ function renderInicioView() {
               return `
                 <div onclick="openPatientDetail('${pt.id}', 'odontograma')" class="px-5 py-3.5 hover:bg-slate-50 cursor-pointer flex items-center justify-between gap-2">
                   <div class="flex items-start gap-3">
-                    <div class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold text-xs text-center">
+                    <div class="px-2.5 py-1 rounded-lg ${ap.status === 'en_sala' ? 'bg-amber-100 text-amber-800' : 'bg-blue-50 text-blue-700'} font-bold text-xs text-center">
                       <div>${ap.time}</div>
-                      <div class="text-[10px] font-normal text-blue-500">${ap.date.slice(5)}</div>
+                      <div class="text-[10px] font-normal ${ap.status === 'en_sala' ? 'text-amber-700' : 'text-blue-500'}">${ap.date === TODAY_ISO ? 'Hoy' : formatDateAR(ap.date)}</div>
                     </div>
                     <div>
                       <div class="flex flex-wrap items-center gap-1.5">
@@ -800,7 +846,10 @@ function renderInicioView() {
                       <p class="text-xs text-slate-500 mt-0.5">${ap.task} · ${ap.doctor}</p>
                     </div>
                   </div>
-                  <span class="text-xs text-blue-600 font-medium">Ficha →</span>
+                  ${ap.date === TODAY_ISO && ap.status !== 'en_sala' && ap.status !== 'atendido' && state.role !== 'profesional'
+                    ? `<button onclick="event.stopPropagation(); markArrived('${ap.id}')" class="shrink-0 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 text-xs font-semibold">🔔 Llegó</button>`
+                    : ap.status === 'en_sala' ? `<span class="shrink-0 text-[11px] font-semibold text-amber-700">En sala ${ap.arrivedAt ? 'desde ' + ap.arrivedAt : ''}</span>`
+                    : '<span class="text-xs text-blue-600 font-medium">Ficha →</span>'}
                 </div>
               `;
             }).join('')}
@@ -1783,6 +1832,7 @@ function renderEquipoView() {
           ${state.role === 'director' ? `<button onclick="addTeamDoctor()" class="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">+ Sumar profesional</button>` : ''}
         </div>
       </div>
+      ${state.role === 'director' ? renderClinicProfileCard() : ''}
       ${renderAccesosSection()}
       <h2 class="font-bold text-slate-900 pt-2">Profesionales, horarios y comisiones</h2>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1923,7 +1973,7 @@ function printCleanDentalScan() {
         </div>
         <div style="text-align:right;font-size:12px;">
           <strong>Fecha:</strong> ${new Date().toLocaleDateString('es-AR')}<br/>
-          <strong>${state.clinicProfile.ownerDoctor}</strong> (${state.clinicProfile.license})
+          <strong>${odtDoctorForDocs().name}</strong> (${odtDoctorForDocs().license})
         </div>
       </div>
       <div style="background:#F8FAFC;padding:12px 16px;border-radius:10px;font-size:13px;margin-bottom:20px;">
@@ -1936,7 +1986,7 @@ function printCleanDentalScan() {
       <p style="font-size:13px;margin:6px 0;"><strong>Piezas / Zona de interés:</strong> ${zone}</p>
       <p style="font-size:13px;margin:6px 0 36px 0;"><strong>Diagnóstico presuntivo:</strong> ${diag}</p>
       <div style="border-top:1px dashed #94A3B8;padding-top:16px;text-align:right;font-size:12px;">
-        <strong>${state.clinicProfile.ownerDoctor}</strong><br/>${state.clinicProfile.license} · Firma y Sello Profesional
+        <strong>${odtDoctorForDocs().name}</strong><br/>${odtDoctorForDocs().license} · Firma y Sello Profesional
       </div>
     </div>
   `);
@@ -1953,8 +2003,8 @@ function printCleanCertificate() {
       </p>
       <div style="margin-top:64px;text-align:right;font-size:13px;">
         _____________________________________<br/>
-        <strong>${state.clinicProfile.ownerDoctor}</strong><br/>
-        ${state.clinicProfile.license}
+        <strong>${odtDoctorForDocs().name}</strong><br/>
+        ${odtDoctorForDocs().license}
       </div>
     </div>
   `);
@@ -1970,14 +2020,14 @@ function openDentalScanModal() {
   const p = getPatientById(state.activePatientId);
   if (!p) { alert('Seleccioná o creá un paciente primero.'); return; }
   document.getElementById('ds-patient-banner').innerHTML = `<span><strong>Paciente:</strong> ${p.name}</span><span><strong>DNI:</strong> ${p.dni}</span><span><strong>Cobertura:</strong> ${p.insurance}</span>`;
-  document.getElementById('ds-doctor-sign').textContent = `Firma: ${state.clinicProfile.ownerDoctor} (${state.clinicProfile.license})`;
+  document.getElementById('ds-doctor-sign').textContent = `Firma: ${odtDoctorForDocs().name} (${odtDoctorForDocs().license})`;
   openModal('modal-dentalscan');
 }
 
 function sendDentalScanWhatsApp() {
   const p = getPatientById(state.activePatientId);
   const checks = Array.from(document.querySelectorAll('.ds-check:checked')).map(c => c.value);
-  const text = `🩻 *ORDEN DE ESTUDIOS*\nConsultorio: ${state.clinicProfile.name}\nPaciente: ${p.name} (DNI ${p.dni})\nSolicito: ${checks.join(' + ')}\nFirma: ${state.clinicProfile.ownerDoctor} (${state.clinicProfile.license})`;
+  const text = `🩻 *ORDEN DE ESTUDIOS*\nConsultorio: ${state.clinicProfile.name}\nPaciente: ${p.name} (DNI ${p.dni})\nSolicito: ${checks.join(' + ')}\nFirma: ${odtDoctorForDocs().name} (${odtDoctorForDocs().license})`;
   window.open(`https://wa.me/${p.phone}?text=${encodeURIComponent(text)}`, '_blank');
 }
 
@@ -1985,7 +2035,7 @@ function openCertificadoModal() {
   const p = getPatientById(state.activePatientId);
   if (!p) { alert('Creá un paciente primero.'); return; }
   document.getElementById('cert-body').innerHTML = `
-    <p class="font-bold text-slate-900">${state.clinicProfile.name.toUpperCase()} · ${state.clinicProfile.ownerDoctor} (${state.clinicProfile.license})</p>
+    <p class="font-bold text-slate-900">${state.clinicProfile.name.toUpperCase()} · ${odtDoctorForDocs().name} (${odtDoctorForDocs().license})</p>
     <p>Dejo constancia que <strong>${p.name}</strong> (DNI ${p.dni}) asistió a atención odontológica en el día de la fecha (${new Date().toLocaleDateString('es-AR')}).</p>
   `;
   openModal('modal-certificado');
