@@ -7,7 +7,7 @@ Contexto para cualquier persona (o IA) que trabaje en este repo. Si se decide al
 - Vertical: clínicas y policonsultorios odontológicos de Mar del Plata, con flujo hacia centros de imágenes (Dental Scan).
 
 ## Cómo está armado
-Sitio estático en Vercel (proyecto `proyecto-odon`). Cada push a `main` se publica solo; cada rama genera una vista previa.
+Sitio estático en Vercel (proyecto `proyecto-odon`). Cada push a `main` se publica solo a los clientes; la rama `staging` es el entorno de prueba del equipo: comparte la base con producción y trabaja solo en la Clínica de prueba (ver docs/BASE.md, sección 2).
 
 | Ruta | Archivo | Qué es |
 | --- | --- | --- |
@@ -36,6 +36,6 @@ Qué ofrece hoy, cómo trabajar y mejoras priorizadas: [docs/BASE.md](docs/BASE.
 
 ## Reglas para editar
 - **No reemplazar archivos enteros** con una versión generada aparte: así se perdieron recetas, IHOS y Dental Scan en noviembre. Pedir cambios puntuales.
-- Trabajar en una rama y revisar la vista previa antes de pasar a `main`.
+- Trabajar en una rama que sale de `staging`, probar en staging y recién después pasar a `main`.
 - Mantener la estética: Inter, azul `#2563EB`, tarjetas blancas `rounded-2xl` con borde `slate-200`.
 - Fechas visibles en formato argentino (dd/mm).

@@ -11,6 +11,26 @@
 const SUPABASE_URL = 'https://djxgtdfzboeeksndmcdr.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_rzVU0T9wgxDY3DSedrM1Uw_jLEvr2VE';
 
+// Staging usa la MISMA base que producción (ver docs/BASE.md, sección 2).
+// Fuera de los dominios de producción se muestra un cartel fijo para que nadie
+// confunda la versión de prueba con la de clientes.
+const ODT_PROD_HOSTS = [
+  'odontos.net.ar', 'www.odontos.net.ar',
+  'proyecto-odon.vercel.app', 'proyecto-odon-agustin-kiehr.vercel.app',
+  'proyecto-odon-git-main-agustin-kiehr.vercel.app'
+];
+if (!ODT_PROD_HOSTS.includes(location.hostname)) {
+  document.addEventListener('DOMContentLoaded', () => {
+    const b = document.createElement('div');
+    b.id = 'odt-staging-banner';
+    b.textContent = 'STAGING · usá solo la Clínica de prueba';
+    b.style.cssText = 'position:fixed;bottom:8px;left:50%;transform:translateX(-50%);z-index:9999;' +
+      'background:#F59E0B;color:#111827;font:600 12px Inter,sans-serif;padding:4px 12px;border-radius:9999px;' +
+      'box-shadow:0 1px 4px rgba(0,0,0,.15);pointer-events:none;white-space:nowrap';
+    document.body.appendChild(b);
+  });
+}
+
 let sbClient = null;
 let currentSession = null; // { email, userId, clinicId, clinicName, memberRole, isCloud, isDemo }
 
