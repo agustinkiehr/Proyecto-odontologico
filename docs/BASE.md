@@ -8,7 +8,7 @@ Regla de producto: **no prometer lo que la app no hace** y, por ahora, **no suma
 | --- | --- |
 | Usuarios | Clínica con Dirección, Especialistas y Secretaría. Invitación por email + código de 8 letras. Permisos por rol. |
 | Guardado | En la nube por ítem, sin pisarse entre usuarios; avisa si falla, reintenta solo y avisa antes de cerrar con cambios sin subir. |
-| Agenda y sala | Turnos por sillón, botón "Llegó", sala de espera y aviso al profesional. |
+| Agenda y sala | Turnos por sillón, botón "Llegó", sala de espera y aviso al profesional en su pantalla con sonido; el profesional responde "Que pase" y Secretaría lo ve al instante. |
 | Odontograma | Por clic o dictado por voz (español). Rojo = existente, azul = a tratar. Copias del odontograma con nota. |
 | Presupuesto | Toma lo marcado en azul con la lista de precios; al hacerse la prestación la pieza pasa a rojo. Envío por WhatsApp. |
 | Documentos | Recetas Rp/ con matrícula, examen estomatológico + IHOS, certificado, orden de Dental Scan con registro y aviso de placa faltante. |

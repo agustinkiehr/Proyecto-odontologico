@@ -51,7 +51,9 @@ const sync = {
   again: false,
   failures: 0,
   lastSavedAt: null,
-  pendingRemoteRender: false
+  pendingRemoteRender: false,
+  nudge: false,        // avisar a los demás equipos apenas se guarde (Llegó / Que pase)
+  tick: 0
 };
 
 function odtMaxRole() {
@@ -266,6 +268,8 @@ async function syncNow() {
   if (!currentSession?.isCloud || !sbClient) return;
   if (sync.inFlight) { sync.again = true; return; }
   sync.inFlight = true;
+  const nudge = sync.nudge;
+  sync.nudge = false;
   try {
     for (let round = 0; round < 4; round++) {
       const items = stateToItems(state);
@@ -300,11 +304,13 @@ async function syncNow() {
       odtApplyRemote(conflicts, true);
     }
     sync.failures = 0;
+    if (nudge) odtSendNudge();
     sync.lastSavedAt = new Date();
     odtWriteCache();
     setSyncStatus('ok', 'Guardado en la nube · ' + sync.lastSavedAt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }));
   } catch (err) {
     sync.failures++;
+    if (nudge) sync.nudge = true;
     const wait = Math.min(60, 5 * sync.failures);
     setSyncStatus('error', navigator.onLine ? `No se pudo guardar · reintento en ${wait}s` : 'Sin conexión · se guarda al volver');
     console.error('[OdontOS] Error al guardar en la nube', err);
@@ -363,12 +369,14 @@ function odtUserIsBusy() {
   return typing || modalOpen || state.unsavedOdontograma || state.unsavedPerio;
 }
 
-async function pullRemote() {
-  if (!currentSession?.isCloud || !sbClient || sync.inFlight || document.hidden) return;
+async function pullRemote(force = false) {
+  if (!currentSession?.isCloud || !sbClient) return;
+  if (document.hidden && !force) return;
+  if (sync.inFlight) { if (force) setTimeout(() => pullRemote(true), 1500); return; }
   try {
     const rows = await odtFetchItems(sync.lastRev);
     if (rows.length === 0 || sync.inFlight) return;
-    const before = JSON.stringify((state.appointments || []).map(a => [a.id, a.status]));
+    const before = JSON.stringify((state.appointments || []).map(a => [a.id, a.status, a.calledAt || '']));
     const changed = odtApplyRemote(rows);
     sync.lastRev = Math.max(sync.lastRev, ...rows.map(r => r.rev));
     if (!changed) { odtWriteCache(); return; }
@@ -399,30 +407,300 @@ async function odtFetchItems(sinceRev = 0) {
   return all;
 }
 
-// Aviso al profesional cuando Recepción marca que su paciente llegó
+// -------------------------------------------------------------------------
+// AVISO DE LLEGADA (Secretaría → profesional)
+// Secretaría toca "Llegó" y al profesional de ese turno le aparece al instante
+// un aviso con sonido y el botón "Que pase". Cuando lo toca, Secretaría lo ve.
+// No usa tablas nuevas: el dato viaja en el turno (calledAt / calledBy) y un
+// mensaje en vivo de Supabase, sin datos del paciente, solo dice "traé los
+// cambios ya". Si el mensaje en vivo no llega, la revisión cada 8 s lo cubre.
+// -------------------------------------------------------------------------
+const odtLlego = { channel: null, audio: null, repeat: null, titleBase: null };
+
+function odtHoraAR() {
+  return new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+// "Dra. Lucía Pérez" y "lucia perez" son la misma persona
+function odtNormName(s) {
+  return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/\b(dra|dr|od|odont|lic)\b\.?/g, ' ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function odtMyDoctorKey() {
+  return currentSession?.isCloud ? 'odt_mi_profesional_' + currentSession.clinicId + '_' + currentSession.userId : 'odt_mi_profesional_demo';
+}
+
+// Qué nombre de la agenda es el de este usuario
+function odtMyDoctorName() {
+  const team = state.team || [];
+  const saved = localStorage.getItem(odtMyDoctorKey());
+  if (saved && team.some(d => d.name === saved)) return saved;
+  if (!currentSession?.isCloud) return state.clinicProfile?.ownerDoctor || '';
+  const me = odtNormName(currentSession.displayName);
+  if (!me) return '';
+  const hit = team.find(d => {
+    const n = odtNormName(d.name);
+    return n && (n === me || n.includes(me) || me.includes(n));
+  });
+  return hit ? hit.name : '';
+}
+
+function odtSetMyDoctor(name) {
+  if (name) localStorage.setItem(odtMyDoctorKey(), name);
+  else localStorage.removeItem(odtMyDoctorKey());
+  render();
+}
+
+function odtApptIsMine(a) {
+  if (!a || state.role === 'secretaria') return false;
+  if (!a.doctor) return state.role === 'director';
+  const mine = odtMyDoctorName();
+  return !!mine && odtNormName(a.doctor) === odtNormName(mine);
+}
+
+// ---- Sonido (el navegador lo permite después del primer toque en la página)
+function odtUnlockAudio() {
+  try {
+    if (!odtLlego.audio) odtLlego.audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (odtLlego.audio.state === 'suspended') odtLlego.audio.resume();
+  } catch (e) {}
+}
+document.addEventListener('pointerdown', odtUnlockAudio, { capture: true });
+document.addEventListener('keydown', odtUnlockAudio, { capture: true });
+
+function odtChime(tipo = 'llego') {
+  const ctx = odtLlego.audio;
+  if (!ctx || ctx.state !== 'running') return;
+  const notes = tipo === 'pasa' ? [660, 990] : [880, 660, 880];
+  notes.forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    const t = ctx.currentTime + i * 0.24;
+    o.type = 'sine';
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.4, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    o.connect(g).connect(ctx.destination);
+    o.start(t);
+    o.stop(t + 0.24);
+  });
+}
+
+// Aviso del sistema si la pestaña está en segundo plano y el usuario lo permitió
+function odtSystemNotify(title, body, tag) {
+  try {
+    if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const n = new Notification(title, { body, tag, requireInteraction: true });
+    n.onclick = () => { window.focus(); n.close(); };
+  } catch (e) {}
+}
+
+async function odtActivarAvisos() {
+  odtUnlockAudio();
+  try {
+    if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
+  } catch (e) {}
+  localStorage.setItem('odt_avisos_activos', '1');
+  setTimeout(() => odtChime('llego'), 80);
+  odtToast('Avisos activados en este equipo. Así va a sonar cuando llegue un paciente.', 'ok');
+  render();
+}
+
+// Tarjeta en Inicio para el profesional: elegir su nombre en la agenda y activar el sonido
+function odtLlegoSetupCard() {
+  if (state.role === 'secretaria') return '';
+  const team = state.team || [];
+  const mine = odtMyDoctorName();
+  const needName = team.length > 0 && !mine;
+  const needSound = !localStorage.getItem('odt_avisos_activos');
+  if (!needName && !needSound) return '';
+  return `
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="text-xs text-slate-600">
+        <p class="font-semibold text-slate-900 text-sm">🔔 Aviso de llegada de pacientes</p>
+        <p class="mt-0.5">Cuando Secretaría toque "Llegó" en uno de tus turnos, te aparece acá con sonido y respondés "Que pase" sin salir del consultorio.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        ${needName ? `
+          <label class="text-xs text-slate-500">¿Cuál sos en la agenda?</label>
+          <select onchange="odtSetMyDoctor(this.value)" class="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+            <option value="">Elegir…</option>
+            ${team.map(d => `<option value="${odtEsc(d.name)}">${odtEsc(d.name)}</option>`).join('')}
+          </select>` : ''}
+        ${needSound ? `<button onclick="odtActivarAvisos()" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Activar sonido en este equipo</button>` : ''}
+      </div>
+    </div>`;
+}
+
+// ---- Tarjetas de aviso (arriba al centro, encima de todo)
+function odtLlegoBox() {
+  let box = document.getElementById('odt-llego-box');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'odt-llego-box';
+    box.className = 'no-print fixed top-3 left-1/2 -translate-x-1/2 z-[80] w-[calc(100%-1.5rem)] max-w-md space-y-2';
+    document.body.appendChild(box);
+  }
+  return box;
+}
+
+function odtLlegoTitle() {
+  const n = document.querySelectorAll('#odt-llego-box [data-llego="llego"]').length;
+  if (odtLlego.titleBase === null) odtLlego.titleBase = document.title;
+  document.title = n ? `(${n}) 🔔 Llegó · ${odtLlego.titleBase}` : odtLlego.titleBase;
+  clearInterval(odtLlego.repeat);
+  // Repite el sonido cada 20 s (hasta 3 veces) mientras haya alguien esperando respuesta
+  if (n) {
+    let veces = 0;
+    odtLlego.repeat = setInterval(() => {
+      if (++veces > 3 || !document.querySelector('#odt-llego-box [data-llego="llego"]')) return clearInterval(odtLlego.repeat);
+      odtChime('llego');
+    }, 20000);
+  }
+}
+
+function odtShowLlegoAlert(a) {
+  const box = odtLlegoBox();
+  if (box.querySelector(`[data-ap="${CSS.escape(a.id)}"][data-llego="llego"]`)) return;
+  const p = getPatientById(a.patientId);
+  const nombre = p ? p.name : 'Paciente';
+  const el = document.createElement('div');
+  el.dataset.ap = a.id;
+  el.dataset.llego = 'llego';
+  el.className = 'bg-amber-50 border-2 border-amber-300 rounded-2xl shadow-xl p-4';
+  el.innerHTML = `
+    <p class="text-[11px] font-bold text-amber-800 uppercase tracking-wide">🔔 Llegó tu paciente</p>
+    <p class="text-base font-bold text-slate-900 mt-1">${odtEsc(nombre)}</p>
+    <p class="text-xs text-slate-600 mt-0.5">Turno ${odtEsc(a.time || '')} hs${a.chair ? ' · ' + odtEsc(a.chair) : ''}${a.arrivedAt ? ' · en sala desde ' + odtEsc(a.arrivedAt) : ''}</p>
+    <div class="flex gap-2 mt-3">
+      <button data-accion="pase" class="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">Que pase</button>
+      <button data-accion="luego" class="px-3.5 py-2.5 rounded-xl bg-white border border-amber-200 text-amber-800 text-xs font-semibold">En un momento</button>
+    </div>`;
+  el.querySelector('[data-accion="pase"]').onclick = () => odtQuePase(a.id);
+  el.querySelector('[data-accion="luego"]').onclick = () => { el.remove(); odtLlegoTitle(); };
+  box.appendChild(el);
+  odtChime('llego');
+  odtSystemNotify('🔔 Llegó ' + nombre, `Turno ${a.time || ''} hs${a.chair ? ' · ' + a.chair : ''}`, 'odt-llego-' + a.id);
+  odtLlegoTitle();
+}
+
+// Secretaría ve que el profesional respondió
+function odtShowPaseAlert(a) {
+  const box = odtLlegoBox();
+  box.querySelectorAll(`[data-ap="${CSS.escape(a.id)}"]`).forEach(x => x.remove());
+  const p = getPatientById(a.patientId);
+  const nombre = p ? p.name : 'el paciente';
+  const quien = a.calledBy || a.doctor || 'El profesional';
+  const el = document.createElement('div');
+  el.dataset.ap = a.id;
+  el.dataset.llego = 'pasa';
+  el.className = 'bg-emerald-50 border-2 border-emerald-300 rounded-2xl shadow-xl p-4';
+  el.innerHTML = `
+    <p class="text-[11px] font-bold text-emerald-800 uppercase tracking-wide">✅ ${odtEsc(quien)} lo leyó</p>
+    <p class="text-base font-bold text-slate-900 mt-1">Que pase ${odtEsc(nombre)}</p>
+    <p class="text-xs text-slate-600 mt-0.5">${a.chair ? odtEsc(a.chair) + ' · ' : ''}respondió a las ${odtEsc(a.calledAt || '')}</p>
+    <div class="flex mt-3"><button data-accion="ok" class="flex-1 px-4 py-2 rounded-xl bg-white border border-emerald-200 text-emerald-800 text-xs font-semibold">Listo</button></div>`;
+  el.querySelector('[data-accion="ok"]').onclick = () => { el.remove(); odtLlegoTitle(); };
+  box.appendChild(el);
+  odtChime('pasa');
+  odtSystemNotify('✅ Que pase ' + nombre, quien + (a.chair ? ' · ' + a.chair : ''), 'odt-pasa-' + a.id);
+  setTimeout(() => { el.remove(); odtLlegoTitle(); }, 60000);
+}
+
+function odtCloseLlego(apId) {
+  document.querySelectorAll(`#odt-llego-box [data-ap="${CSS.escape(apId)}"][data-llego="llego"]`).forEach(x => x.remove());
+  odtLlegoTitle();
+}
+
+function odtClearLlegoAlerts() {
+  const box = document.getElementById('odt-llego-box');
+  if (box) box.innerHTML = '';
+  clearInterval(odtLlego.repeat);
+  if (odtLlego.titleBase !== null) document.title = odtLlego.titleBase;
+}
+
+// El profesional responde "Que pase"
+function odtQuePase(apId) {
+  const ap = (state.appointments || []).find(a => a.id === apId);
+  odtCloseLlego(apId);
+  if (!ap || ap.status !== 'en_sala') return;
+  ap.calledAt = odtHoraAR();
+  ap.calledBy = odtMyDoctorName() || currentSession?.displayName || ap.doctor || '';
+  odtNudgeSoon();
+  saveState();
+  render();
+}
+
+// Se llama después de traer cambios de otros usuarios
 function odtNotifyArrivals(beforeJson) {
   try {
-    const before = new Map(JSON.parse(beforeJson));
+    const before = new Map(JSON.parse(beforeJson).map(([id, st, called]) => [id, { st, called: called || '' }]));
     (state.appointments || []).forEach(a => {
-      if (a.status === 'en_sala' && before.get(a.id) !== 'en_sala') {
-        const p = getPatientById(a.patientId);
-        const me = currentSession?.displayName;
-        const mine = state.role === 'director' || (state.role === 'profesional' && (!me || !a.doctor || a.doctor === me));
-        if (mine) odtToast(`🔔 Llegó ${p ? p.name : 'un paciente'} · ${a.time} hs · ${a.chair || ''}`, 'ok');
+      const b = before.get(a.id) || {};
+      const p = getPatientById(a.patientId);
+      const nombre = p ? p.name : 'un paciente';
+      // Ya no está en sala o ya lo llamaron (por ejemplo desde otro equipo): cerrar el aviso
+      if (a.status !== 'en_sala' || a.calledAt) odtCloseLlego(a.id);
+      if (a.date !== TODAY_ISO || a.status !== 'en_sala') return;
+      // Secretaría marcó que llegó
+      if (b.st !== 'en_sala' && !a.calledAt) {
+        if (odtApptIsMine(a)) odtShowLlegoAlert(a);
+        else if (state.role === 'director') odtToast(`🔔 Llegó ${nombre} · ${a.time} hs · ${a.chair || ''} · ${a.doctor || ''}`, 'ok');
+      }
+      // El profesional respondió "Que pase"
+      if (a.calledAt && a.calledAt !== b.called) {
+        if (state.role === 'secretaria') odtShowPaseAlert(a);
+        else if (!odtApptIsMine(a)) odtToast(`✅ ${a.calledBy || a.doctor || 'Profesional'}: que pase ${nombre}`, 'ok');
       }
     });
-  } catch (e) {}
+  } catch (e) {
+    console.warn('[OdontOS] Aviso de llegada', e);
+  }
+}
+
+// ---- Canal en vivo de la clínica (solo un "toque", sin datos)
+// Marca que hay que avisar y sube ya, sin esperar la pausa normal de guardado
+function odtNudgeSoon() {
+  sync.nudge = true;
+  setTimeout(() => {
+    if (sync.nudge && currentSession?.isCloud) { clearTimeout(sync.timer); syncNow(); }
+  }, 50);
+}
+
+function odtSendNudge() {
+  try { if (odtLlego.channel) odtLlego.channel.send({ type: 'broadcast', event: 'cambio', payload: {} }); } catch (e) {}
+}
+
+function odtStartRealtime() {
+  odtStopRealtime();
+  if (!sbClient || typeof sbClient.channel !== 'function' || !currentSession?.isCloud) return;
+  try {
+    odtLlego.channel = sbClient.channel('odt-clinica-' + currentSession.clinicId, { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'cambio' }, () => pullRemote(true))
+      .subscribe(status => { if (status !== 'SUBSCRIBED') console.info('[OdontOS] Avisos en vivo:', status); });
+  } catch (e) {
+    console.warn('[OdontOS] No se pudo abrir el canal en vivo; se sigue revisando cada 8 s', e);
+  }
+}
+
+function odtStopRealtime() {
+  if (odtLlego.channel && sbClient) { try { sbClient.removeChannel(odtLlego.channel); } catch (e) {} }
+  odtLlego.channel = null;
 }
 
 function odtStartPulling() {
   clearInterval(sync.pullTimer);
   sync.pullTimer = setInterval(() => {
     if (sync.pendingRemoteRender && !odtUserIsBusy()) { sync.pendingRemoteRender = false; render(); }
-    pullRemote();
+    // Con la pestaña en segundo plano también se revisa (más espaciado) para no perder un "Llegó"
+    sync.tick++;
+    pullRemote(sync.tick % 3 === 0);
   }, 8000);
 }
 
 window.addEventListener('focus', () => pullRemote());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pullRemote(); });
 window.addEventListener('online', () => { if (currentSession?.isCloud) syncNow(); });
 window.addEventListener('beforeunload', (e) => {
   if (currentSession?.isCloud && odtPendingCount() > 0) { e.preventDefault(); e.returnValue = ''; }
@@ -514,6 +792,7 @@ async function openClinic(clinic, initialSharedState) {
   else setSyncStatus('ok', 'Guardado en la nube');
   if (odtPendingCount() > 0) syncNow();
   odtStartPulling();
+  odtStartRealtime();
 }
 
 function enterAppShell() {
@@ -577,6 +856,8 @@ async function logoutSession() {
   }
   clearInterval(sync.pullTimer);
   clearTimeout(sync.timer);
+  odtStopRealtime();
+  odtClearLlegoAlerts();
   if (currentSession?.isCloud && sbClient) await sbClient.auth.signOut();
   currentSession = null;
   localStorage.removeItem('odontos_active_session');

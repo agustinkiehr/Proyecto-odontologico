@@ -555,6 +555,9 @@ function markArrived(apptId) {
   if (!ap) return;
   ap.status = 'en_sala';
   ap.arrivedAt = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  ap.calledAt = '';
+  ap.calledBy = '';
+  if (typeof odtNudgeSoon === 'function') odtNudgeSoon();
   saveState();
   render();
 }
@@ -562,6 +565,7 @@ function markAttended(apptId) {
   const ap = state.appointments.find(a => a.id === apptId);
   if (!ap) return;
   ap.status = 'atendido';
+  if (typeof odtNudgeSoon === 'function') odtNudgeSoon();
   saveState();
   openPatientDetail(ap.patientId, 'odontograma');
 }
@@ -768,6 +772,7 @@ function renderInicioView() {
 
         ${emptyOnboarding}
         ${qrBanner}
+        ${typeof odtLlegoSetupCard === 'function' ? odtLlegoSetupCard() : ''}
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div onclick="navigate('pacientes')" class="cursor-pointer bg-white rounded-2xl p-4 border border-slate-200/80 hover:border-blue-300 transition shadow-2xs">
@@ -816,9 +821,13 @@ function renderInicioView() {
             <div class="px-5 py-3 bg-amber-50 border-b border-amber-200 space-y-2">
               <p class="text-[11px] font-bold text-amber-800 uppercase tracking-wide">🪑 Sala de espera (${waiting.length})</p>
               ${waiting.map(a => { const wp = getPatientById(a.patientId); return `
-                <div class="flex items-center justify-between gap-2 text-xs">
-                  <span><strong>${wp ? wp.name : 'Paciente'}</strong> · ${a.time} hs · ${a.chair || ''} · ${a.doctor || ''} <span class="text-amber-700">(llegó ${a.arrivedAt || ''})</span></span>
-                  ${state.role !== 'secretaria' ? `<button onclick="markAttended('${a.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold">Pasar al sillón</button>` : ''}
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span><strong>${wp ? wp.name : 'Paciente'}</strong> · ${a.time} hs · ${a.chair || ''} · ${a.doctor || ''} <span class="text-amber-700">(llegó ${a.arrivedAt || ''})</span>
+                    ${a.calledAt ? `<span class="ml-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">✅ Que pase · ${a.calledAt}</span>` : `<span class="ml-1 px-2 py-0.5 rounded-full bg-white text-amber-800 border border-amber-200">Esperando al profesional</span>`}</span>
+                  <span class="flex gap-1.5 shrink-0">
+                    ${!a.calledAt && typeof odtApptIsMine === 'function' && odtApptIsMine(a) ? `<button onclick="odtQuePase('${a.id}')" class="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-700 font-semibold">Que pase</button>` : ''}
+                    ${state.role !== 'secretaria' ? `<button onclick="markAttended('${a.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold">Pasar al sillón</button>` : ''}
+                  </span>
                 </div>`; }).join('')}
             </div>` : ''}
           <div class="divide-y divide-slate-100">
@@ -848,7 +857,7 @@ function renderInicioView() {
                   </div>
                   ${ap.date === TODAY_ISO && ap.status !== 'en_sala' && ap.status !== 'atendido' && state.role !== 'profesional'
                     ? `<button onclick="event.stopPropagation(); markArrived('${ap.id}')" class="shrink-0 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 text-xs font-semibold">🔔 Llegó</button>`
-                    : ap.status === 'en_sala' ? `<span class="shrink-0 text-[11px] font-semibold text-amber-700">En sala ${ap.arrivedAt ? 'desde ' + ap.arrivedAt : ''}</span>`
+                    : ap.status === 'en_sala' ? (ap.calledAt ? `<span class="shrink-0 text-[11px] font-semibold text-emerald-700">✅ Que pase · ${ap.calledAt}</span>` : `<span class="shrink-0 text-[11px] font-semibold text-amber-700">En sala ${ap.arrivedAt ? 'desde ' + ap.arrivedAt : ''}</span>`)
                     : '<span class="text-xs text-blue-600 font-medium">Ficha →</span>'}
                 </div>
               `;
