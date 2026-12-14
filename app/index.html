@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OdontOS — Sistema de Gestión Odontológica</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at 0% 0%, #EFF6FF 0%, #F8FAFC 42%, #F8FAFC 100%);
+      color: #0F172A;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+    .nav-active {
+      background: #EFF6FF;
+      color: #1D4ED8;
+      font-weight: 600;
+      border-left: 3px solid #2563EB;
+    }
+    .tooth-card { transition: all 0.14s ease; user-select: none; }
+    .tooth-card:hover { border-color: #93C5FD; transform: translateY(-1px); }
+    .tooth-selected {
+      border-color: #2563EB !important;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+      background-color: #EFF6FF;
+    }
+    .surface-zone { cursor: pointer; transition: opacity 0.12s ease; }
+    .surface-zone:hover { opacity: 0.78; }
+    .rx-invert { filter: invert(1) contrast(1.15); }
+    .rx-contrast { filter: contrast(1.85) brightness(1.05); }
+    .rx-both { filter: invert(1) contrast(1.85); }
+    @keyframes pulse-mic {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.45); }
+      50% { box-shadow: 0 0 0 10px rgba(225, 29, 72, 0); }
+    }
+    .mic-recording {
+      animation: pulse-mic 1.4s infinite;
+      background-color: #E11D48 !important;
+      color: #FFFFFF !important;
+      border-color: #BE123C !important;
+    }
+    #print-sheet { display: none; }
+    @media print {
+      #auth-screen, #app-shell, .modal-backdrop, .no-print { display: none !important; }
+      body { background: #FFFFFF !important; margin: 0; padding: 0; }
+      #print-sheet { display: block !important; padding: 32px; color: #0F172A; }
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+
+  <!-- HOJA LIMPIA EXCLUSIVA PARA IMPRESIÓN / PDF OFICIAL -->
+  <div id="print-sheet"></div>
+
+  <!-- ========================================================= -->
+  <!-- PANTALLA DE ACCESO SAAS MULTI-CONSULTORIO (LOGIN / ALTA)  -->
+  <!-- ========================================================= -->
+  <div id="auth-screen" class="hidden min-h-screen flex items-center justify-center p-4">
+    <div class="max-w-md w-full bg-white rounded-3xl border border-slate-200/90 shadow-xl p-7 space-y-6">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-bold shadow-sm shadow-blue-200">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M7 3C4.8 3 3 5 3 7.8c0 2.4 1.2 4.3 2 6.7.7 2.2 1.1 6.5 3 6.5 1.5 0 2-3.2 4-3.2s2.5 3.2 4 3.2c1.9 0 2.3-4.3 3-6.5.8-2.4 2-4.3 2-6.7C21 5 19.2 3 17 3c-2.1 0-3.4 1.2-5 1.2S9.1 3 7 3z"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="font-bold text-lg text-slate-900 leading-tight">OdontOS</h1>
+            <p class="text-xs text-slate-500">Gestión clínica ágil · Multi-consultorio</p>
+          </div>
+        </div>
+        <a href="/" class="text-[11px] text-slate-400 hover:text-blue-600">← Volver a la web</a>
+      </div>
+
+      <div id="auth-tabs" class="grid grid-cols-3 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+        <button onclick="switchAuthTab('login')" id="tab-auth-login" class="py-2 rounded-lg bg-white text-slate-900 shadow-2xs">Ingresar</button>
+        <button onclick="switchAuthTab('register')" id="tab-auth-register" class="py-2 rounded-lg text-slate-600">Crear consultorio</button>
+        <button onclick="switchAuthTab('join')" id="tab-auth-join" class="py-2 rounded-lg text-slate-600">Tengo invitación</button>
+      </div>
+
+      <div id="auth-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium"></div>
+      <div id="auth-info" class="hidden p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium"></div>
+
+      <!-- Ingresar -->
+      <form id="auth-panel-login" onsubmit="handleAuthLogin(event)" class="space-y-3.5 text-sm">
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Email</label>
+          <input type="email" id="login-email" required autocomplete="email" placeholder="doctor@consultorio.com" class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Contraseña</label>
+          <input type="password" id="login-pass" required autocomplete="current-password" placeholder="••••••••" class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-xs transition">Entrar a mi consultorio</button>
+        <button type="button" onclick="showAuthPanel('forgot')" class="w-full text-[11px] text-slate-500 hover:text-blue-600">¿Olvidaste tu contraseña?</button>
+      </form>
+
+      <!-- Crear consultorio (quien lo crea queda como Dirección) -->
+      <form id="auth-panel-register" onsubmit="handleAuthRegister(event)" class="hidden space-y-3 text-sm">
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Nombre del Consultorio / Clínica</label>
+          <input type="text" id="reg-clinic" required placeholder="Ej: Consultorio Dra. Valentina Rossi" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Tu Nombre y Apellido</label>
+            <input type="text" id="reg-doctor" required placeholder="Dra. Valentina Rossi" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Matrícula (M.N. / M.P.)</label>
+            <input type="text" id="reg-license" placeholder="M.P. 14.892" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Email de acceso</label>
+          <input type="email" id="reg-email" required autocomplete="email" placeholder="valentina@odontologia.com" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Contraseña (mín. 6 caracteres)</label>
+          <input type="password" id="reg-pass" minlength="6" required autocomplete="new-password" placeholder="••••••••" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        </div>
+        <label class="flex items-center gap-2 text-xs text-slate-600 pt-1">
+          <input type="checkbox" id="reg-seed-prices" checked class="accent-blue-600 w-4 h-4" />
+          Precargar los 52 procedimientos sugeridos listos para usar
+        </label>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-xs transition">Crear consultorio</button>
+        <p class="text-[11px] text-slate-400 text-center">Quedás como Dirección y después invitás a tu equipo desde Equipo y Horarios.</p>
+      </form>
+
+      <!-- Sumarse con una invitación -->
+      <form id="auth-panel-join" onsubmit="handleAuthJoin(event)" class="hidden space-y-3 text-sm">
+        <p class="text-xs text-slate-500">Usá el email con el que te invitaron y el código de 8 letras que te mandaron.</p>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Tu nombre</label>
+          <input type="text" id="join-name" placeholder="Ej: Paula Ríos" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Email</label>
+          <input type="email" id="join-email" required autocomplete="email" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Contraseña (si ya tenés cuenta, la misma de siempre)</label>
+          <input type="password" id="join-pass" minlength="6" required autocomplete="new-password" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">Código de invitación</label>
+          <input type="text" id="join-code" required maxlength="8" placeholder="AB12CD34" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm font-mono uppercase tracking-widest" />
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-xs transition">Entrar a la clínica</button>
+      </form>
+
+      <!-- Olvidé mi contraseña -->
+      <form id="auth-panel-forgot" onsubmit="handleForgot(event)" class="hidden space-y-3 text-sm">
+        <h2 class="font-bold text-slate-900">Recuperar contraseña</h2>
+        <input type="email" id="forgot-email" required placeholder="Tu email" class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm" />
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 text-white font-semibold text-sm">Mandarme el link</button>
+        <button type="button" onclick="showAuthPanel('login')" class="w-full text-[11px] text-slate-500 hover:text-blue-600">← Volver</button>
+      </form>
+
+      <!-- Nueva contraseña (al volver del link del email) -->
+      <form id="auth-panel-recovery" onsubmit="handleRecovery(event)" class="hidden space-y-3 text-sm">
+        <h2 class="font-bold text-slate-900">Elegí tu contraseña nueva</h2>
+        <input type="password" id="recovery-pass" minlength="6" required autocomplete="new-password" placeholder="Mínimo 6 caracteres" class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm" />
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 text-white font-semibold text-sm">Guardar y entrar</button>
+      </form>
+
+      <!-- Usuario sin clínica todavía -->
+      <div id="auth-panel-setup" class="hidden space-y-4 text-sm">
+        <div>
+          <h2 class="font-bold text-slate-900">Tu usuario todavía no está en ninguna clínica</h2>
+          <p class="text-xs text-slate-500">Entraste como <strong id="setup-email"></strong>.</p>
+        </div>
+        <div id="setup-legacy" class="hidden p-3 rounded-xl bg-blue-50 border border-blue-200 space-y-2">
+          <p class="text-xs text-blue-900">Encontramos datos de <strong id="setup-legacy-name"></strong> guardados con la versión anterior.</p>
+          <button onclick="handleSetupLegacy()" class="w-full py-2 rounded-xl bg-blue-600 text-white font-semibold text-xs">Recuperar ese consultorio</button>
+        </div>
+        <form onsubmit="handleSetupJoin(event)" class="space-y-2">
+          <label class="block text-xs font-medium text-slate-700">¿Te invitaron? Pegá el código</label>
+          <div class="flex gap-2">
+            <input type="text" id="setup-code" required maxlength="8" placeholder="AB12CD34" class="flex-1 border border-slate-200 rounded-xl px-3 py-2 text-sm font-mono uppercase tracking-widest" />
+            <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold text-xs">Entrar</button>
+          </div>
+        </form>
+        <form onsubmit="handleSetupCreate(event)" class="space-y-2 pt-3 border-t border-slate-100">
+          <label class="block text-xs font-medium text-slate-700">O creá tu propio consultorio</label>
+          <input type="text" id="setup-clinic" required placeholder="Nombre del consultorio" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          <input type="text" id="setup-doctor" required placeholder="Tu nombre y apellido" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm" />
+          <button type="submit" class="w-full py-2 rounded-xl bg-blue-600 text-white font-semibold text-xs">Crear consultorio</button>
+        </form>
+        <button onclick="logoutSession()" class="w-full text-[11px] text-slate-500 hover:text-rose-600">Salir</button>
+      </div>
+
+      <!-- Varias clínicas -->
+      <div id="auth-panel-choose" class="hidden space-y-3 text-sm">
+        <h2 class="font-bold text-slate-900">¿A qué clínica entrás?</h2>
+        <div id="auth-choose-list" class="space-y-2"></div>
+        <button onclick="logoutSession()" class="w-full text-[11px] text-slate-500 hover:text-rose-600">Salir</button>
+      </div>
+
+      <div id="auth-panel-loading" class="hidden py-8 text-center text-sm text-slate-500">Cargando tu consultorio…</div>
+
+      <div id="auth-demo-box" class="pt-3 border-t border-slate-100 text-center">
+        <button onclick="enterDemoAccount()" class="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+          🚀 Explorar Clínica Demo con datos cargados (1 clic)
+        </button>
+        <p class="text-[10px] text-slate-400 mt-1.5">La demo queda solo en este navegador.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- SHELL DE LA APLICACIÓN                                    -->
+  <!-- ========================================================= -->
+  <div id="app-shell" class="hidden min-h-screen flex flex-col md:flex-row">
+
+    <aside class="no-print w-full md:w-60 bg-white/95 backdrop-blur border-b md:border-b-0 md:border-r border-slate-200/80 flex flex-col justify-between shrink-0">
+      <div>
+        <div class="px-5 py-4 flex items-center justify-between border-b border-slate-100">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold shrink-0 shadow-xs">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M7 3C4.8 3 3 5 3 7.8c0 2.4 1.2 4.3 2 6.7.7 2.2 1.1 6.5 3 6.5 1.5 0 2-3.2 4-3.2s2.5 3.2 4 3.2c1.9 0 2.3-4.3 3-6.5.8-2.4 2-4.3 2-6.7C21 5 19.2 3 17 3c-2.1 0-3.4 1.2-5 1.2S9.1 3 7 3z"/>
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <span class="font-bold text-slate-900 tracking-tight text-sm block truncate" id="sidebar-clinic-name">OdontOS</span>
+              <span class="text-[10px] text-slate-400 block truncate" id="sidebar-user-email"></span>
+            </div>
+          </div>
+        </div>
+
+        <nav class="p-3 space-y-4 text-sm">
+          <div>
+            <p class="px-3 mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Consultorio</p>
+            <div class="space-y-0.5">
+              <button onclick="navigate('inicio')" id="nav-inicio" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+                <span>⊞</span> <span>Inicio</span>
+              </button>
+              <button onclick="navigate('agenda')" id="nav-agenda" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+                <span class="flex items-center gap-2.5"><span>📅</span> <span>Agenda y Sillones</span></span>
+                <span id="badge-today-count" class="text-[11px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">0</span>
+              </button>
+              <button onclick="navigate('pacientes')" id="nav-pacientes" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+                <span class="flex items-center gap-2.5"><span>👥</span> <span>Pacientes</span></span>
+                <span id="badge-qr-count" class="hidden text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold">1 QR</span>
+              </button>
+              <button onclick="openPatientDetail(state.activePatientId, 'odontograma')" id="nav-odontograma" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+                <span>🦷</span> <span>Odontograma</span>
+              </button>
+              <button onclick="openPatientDetail(state.activePatientId, 'estudios')" id="nav-documentos" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+                <span>🩻</span> <span>Placas Rx y Órdenes</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <p class="px-3 mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Gestión</p>
+            <div class="space-y-0.5">
+              <button onclick="navigate('caja')" id="nav-caja" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+                <span>💳</span> <span>Caja y Liquidaciones</span>
+              </button>
+              <button onclick="navigate('precios')" id="nav-precios" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+                <span class="flex items-center gap-2.5"><span>🏷️</span> <span>Lista de Precios</span></span>
+                <span id="badge-prices-count" class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">52</span>
+              </button>
+              <button onclick="navigate('laboratorio')" id="nav-laboratorio" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+                <span class="flex items-center gap-2.5"><span>🧪</span> <span>Laboratorios</span></span>
+                <span id="badge-lab-pending" class="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold">0</span>
+              </button>
+              <button onclick="navigate('equipo')" id="nav-equipo" class="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-50 transition">
+                <span>🩺</span> <span>Equipo y Horarios</span>
+              </button>
+            </div>
+          </div>
+        </nav>
+      </div>
+
+      <div class="p-3 border-t border-slate-100 space-y-2 text-xs">
+        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+          <div class="flex items-center justify-between mb-0.5">
+            <span class="flex items-center gap-1.5 font-medium text-slate-700">
+              <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+              <span id="sync-label">—</span>
+            </span>
+          </div>
+          <p class="text-[10px] text-slate-400 truncate" id="tenant-indicator">Cuenta independiente</p>
+        </div>
+        <div class="flex items-center justify-between px-1">
+          <button onclick="logoutSession()" class="text-rose-600 hover:underline font-semibold text-[11px]">← Salir</button>
+          <button id="btn-reset-demo" onclick="resetDemoData()" class="hidden text-slate-400 hover:text-slate-600 text-[11px]">↺ Reset demo</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="flex-1 flex flex-col min-w-0">
+      <header class="no-print h-14 bg-white/85 backdrop-blur border-b border-slate-200/80 px-4 lg:px-7 flex items-center justify-between gap-3 sticky top-0 z-20">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="hidden sm:flex items-center gap-2 text-xs bg-slate-100/90 px-3 py-1.5 rounded-lg border border-slate-200/70">
+            <span class="text-slate-400">Ficha activa:</span>
+            <button onclick="openPatientDetail(state.activePatientId, 'odontograma')" id="header-active-patient" class="font-semibold text-slate-800 hover:text-blue-600 truncate max-w-[180px]">—</button>
+          </div>
+          <button onclick="openDentalScanModal()" class="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 shadow-2xs">
+            <span>🩻</span> <span class="hidden md:inline">Orden DentalScan</span>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <span class="text-[11px] text-slate-400 hidden lg:inline">Permisos:</span>
+          <select id="role-selector" onchange="changeRole(this.value)" class="text-xs font-medium bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700">
+            <option value="director">👔 Dirección (Total)</option>
+            <option value="profesional">🩺 Especialista</option>
+            <option value="secretaria">📋 Secretaría / Recepción</option>
+          </select>
+          <button onclick="openPortalModal()" class="text-xs font-medium px-2.5 py-1.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition flex items-center gap-1">
+            <span>📱</span> <span class="hidden sm:inline">Firma en Tablet</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="app-main" class="flex-1 p-4 lg:p-7 max-w-[1440px] w-full mx-auto"></main>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODALES OPERATIVOS + MODAL MICRÓFONO EN VIVO              -->
+  <!-- ========================================================= -->
+
+  <!-- Modal: Dictado por Voz en Vivo (Web Speech API es-AR Real) -->
+  <div id="modal-voice-odontograma" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <span id="voice-live-badge" class="w-3 h-3 rounded-full bg-slate-500"></span>
+          <div>
+            <h3 class="font-bold text-sm">Dictado Clínico por Voz al Odontograma</h3>
+            <p class="text-[11px] text-slate-400">Reconocimiento en vivo Español (Argentina) · Costo $0</p>
+          </div>
+        </div>
+        <button onclick="stopVoiceModal()" class="text-slate-400 hover:text-white text-lg">✕</button>
+      </div>
+
+      <div class="p-6 space-y-4 text-xs">
+        <div class="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-slate-700 space-y-1">
+          <p class="font-semibold text-blue-950">Ejemplos que podés hablar de corrido al micrófono:</p>
+          <p>• <em>"Pieza dieciséis caries oclusal, veinticuatro resina mesial"</em></p>
+          <p>• <em>"Once corona a realizar, treinta y seis implante, treinta y ocho ausente"</em></p>
+          <p>• <em>"Cuarenta y seis endodoncia"</em> o <em>"veintiséis endodoncia a realizar"</em></p>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="font-semibold text-slate-700">Transcripción detectada (editable antes de aplicar):</label>
+            <button type="button" id="btn-toggle-odo-mic" onclick="toggleOdontogramaMic()" class="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white font-semibold flex items-center gap-1.5 shadow-xs">
+              <span>🎙️</span> <span id="lbl-odo-mic">Iniciar micrófono</span>
+            </button>
+          </div>
+          <textarea id="voice-odo-transcript" rows="3" oninput="previewVoiceCommands()" placeholder="Tocá 'Iniciar micrófono' y hablá claro (o escribí acá)..." class="w-full border border-slate-200 rounded-xl p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+        </div>
+
+        <div id="voice-detected-preview" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-500 min-h-[48px]">
+          Esperando indicaciones clínicas...
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" onclick="stopVoiceModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-medium">Cancelar</button>
+          <button type="button" onclick="applyVoiceToOdontograma()" class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-xs">✓ Aplicar al Odontograma</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Nuevo Turno -->
+  <div id="modal-turno" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-slate-900 text-base">Agendar turno</h3>
+          <p class="text-xs text-slate-500">Asigná fecha exacta, sillón físico y seña opcional.</p>
+        </div>
+        <button onclick="closeModal('modal-turno')" class="text-slate-400 hover:text-slate-600 text-lg">✕</button>
+      </div>
+      <form onsubmit="saveAppointment(event)" class="p-6 space-y-3.5 text-sm">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 mb-1">Paciente</label>
+            <select id="turno-patient" required class="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Fecha real del turno</label>
+            <input type="date" id="turno-date" required class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Inicio</label>
+              <input type="time" id="turno-time" value="10:00" required class="w-full border border-slate-200 rounded-lg px-2.5 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Duración</label>
+              <select id="turno-duration" class="w-full border border-slate-200 rounded-lg px-2 py-2 bg-white">
+                <option value="20">20 min</option>
+                <option value="30">30 min</option>
+                <option value="45">45 min</option>
+                <option value="60" selected>1 hora</option>
+                <option value="90">1h 30m</option>
+                <option value="120">2 horas</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Sillón Físico (Box)</label>
+            <select id="turno-chair" class="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white">
+              <option value="Sillón 1">Sillón 1 · Principal</option>
+              <option value="Sillón 2">Sillón 2 · Cirugía / Implantes</option>
+              <option value="Sillón 3">Sillón 3 · Especialidades</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Profesional</label>
+            <select id="turno-doctor" class="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white"></select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 mb-1">Práctica a realizar</label>
+            <input type="text" id="turno-task" placeholder="Ej: Instalación corona zirconio p.16 / Endodoncia" required class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Estado Laboratorio</label>
+            <select id="turno-lab" class="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white">
+              <option value="no_aplica">No requiere laboratorio</option>
+              <option value="en_clinica">🟢 Ya recibido en clínica</option>
+              <option value="pendiente">🟠 Pendiente en protésico</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Seña cobrada hoy ($ ARS)</label>
+            <input type="number" id="turno-deposit" value="0" min="0" step="1000" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 mb-1">Nota para el WhatsApp del paciente</label>
+            <input type="text" id="turno-note" placeholder="Ej: Traer estudios previos y asistir 10 min antes." class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+        </div>
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('modal-turno')" class="px-4 py-2 rounded-lg border border-slate-200 text-slate-600">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700">Guardar turno</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Post-Turno WhatsApp -->
+  <div id="modal-turno-ok" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 text-center space-y-4">
+      <div class="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto text-xl font-bold">✓</div>
+      <div>
+        <h3 class="font-bold text-slate-900 text-base">Turno agendado</h3>
+        <p id="turno-ok-summary" class="text-xs text-slate-500 mt-1"></p>
+      </div>
+      <div class="flex flex-col gap-2">
+        <a id="turno-ok-wa" href="#" target="_blank" onclick="closeModal('modal-turno-ok')" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm flex items-center justify-center gap-2">
+          <span>📲</span> Recordar por WhatsApp ahora
+        </a>
+        <button onclick="closeModal('modal-turno-ok')" class="w-full py-1.5 text-xs text-slate-500">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Alta Paciente -->
+  <div id="modal-paciente" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="font-bold text-slate-900 text-base">Nuevo paciente</h3>
+        <button onclick="closeModal('modal-paciente')" class="text-slate-400">✕</button>
+      </div>
+      <form onsubmit="saveNewPatient(event)" class="p-6 space-y-3.5 text-sm">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 mb-1">Nombre y Apellido</label>
+            <input type="text" id="np-name" required placeholder="Ej: Valeria Quiroga" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">DNI</label>
+            <input type="text" id="np-dni" required placeholder="35.123.456" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">WhatsApp</label>
+            <input type="text" id="np-phone" required placeholder="5492235554444" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Cobertura / Obra Social</label>
+            <input type="text" id="np-insurance" value="Particular" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Dentición inicial</label>
+            <select id="np-dentition" class="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white">
+              <option value="permanente">Adulto · Permanente (32)</option>
+              <option value="primaria">Niños · Primaria (20)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Origen (Control interno)</label>
+            <select id="np-origin" class="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white">
+              <option value="Recomendación">Recomendación</option>
+              <option value="Obra Social">Obra Social</option>
+              <option value="Google">Google</option>
+              <option value="Instagram">Instagram</option>
+              <option value="Derivación colega">Derivación colega</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Alerta médica crítica (opcional)</label>
+            <input type="text" id="np-alert" placeholder="Ej: Anticoagulado / Alergia Penicilina" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+        </div>
+        <div class="pt-3 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('modal-paciente')" class="px-4 py-2 rounded-lg border border-slate-200 text-slate-600">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700">Crear ficha</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Importar Pacientes CSV -->
+  <div id="modal-import-csv" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-xl w-full p-6 space-y-4 text-sm">
+      <div class="flex justify-between items-center border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="font-bold text-slate-900">⬆️ Importar pacientes desde Excel / CSV</h3>
+          <p class="text-xs text-slate-500">Formato por línea: <code>Nombre, DNI, WhatsApp, ObraSocial, SaldoInicial</code></p>
+        </div>
+        <button onclick="closeModal('modal-import-csv')" class="text-slate-400">✕</button>
+      </div>
+      <textarea id="csv-raw-input" rows="5" oninput="previewCsvImport()" placeholder="Juan Pérez, 31444555, 5491133334444, OSDE 310, 0&#10;María López, 29888777, 5491166667777, Particular, 45000" class="w-full border border-slate-200 rounded-xl p-3 text-xs font-mono"></textarea>
+      <div id="csv-preview-box" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+        Pegá datos arriba para previsualizar antes de crear.
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('modal-import-csv')" class="px-4 py-2 rounded-lg border border-slate-200 text-xs">Cancelar</button>
+        <button onclick="confirmCsvImport()" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Confirmar importación</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Nueva Orden Laboratorio -->
+  <div id="modal-lab-order" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-lg w-full overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+        <h3 class="font-bold text-slate-900 text-base">🧪 Nueva orden para Técnico de Laboratorio</h3>
+        <button onclick="closeModal('modal-lab-order')" class="text-slate-400">✕</button>
+      </div>
+      <form onsubmit="saveLabOrder(event)" class="p-6 space-y-3.5 text-sm">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Laboratorio / Protésico</label>
+            <input type="text" id="lo-lab" value="Lab. CeramDent" required class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Paciente</label>
+            <select id="lo-patient" class="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white"></select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 mb-1">Trabajo encargado y Pieza</label>
+            <input type="text" id="lo-work" required placeholder="Ej: Corona Zirconio monolítico p.24 · Color A2 Vita" class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Costo del Técnico ($ ARS)</label>
+            <input type="number" id="lo-cost" value="110000" min="0" step="1000" required class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Fecha prometida entrega</label>
+            <input type="date" id="lo-due" required class="w-full border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
+        </div>
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('modal-lab-order')" class="px-4 py-2 rounded-lg border border-slate-200 text-xs">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">Registrar trabajo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Orden Radiológica DentalScan -->
+  <div id="modal-dentalscan" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-xl w-full overflow-hidden">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div>
+          <span class="text-[10px] uppercase tracking-widest text-blue-300 font-semibold">Orden Oficial Diagnóstico por Imágenes</span>
+          <h3 class="font-bold text-base">Solicitud Radiología 2D / Tomografía CBCT 3D</h3>
+        </div>
+        <button onclick="closeModal('modal-dentalscan')" class="text-slate-400 hover:text-white">✕</button>
+      </div>
+      <div class="p-6 space-y-4 text-sm">
+        <div id="ds-patient-banner" class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap justify-between gap-2 text-xs"></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="p-3.5 rounded-xl border border-slate-200 space-y-2">
+            <p class="font-semibold text-xs text-slate-800 uppercase">1. Radiología Digital 2D</p>
+            <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="ds-check" value="Panorámica Digital (Ortopantomografía)" checked> Panorámica Digital</label>
+            <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="ds-check" value="Teleradiografía Lateral + Cefalometría"> Teleradiografía Lateral</label>
+            <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="ds-check" value="Rx Periapical / Bite-Wing"> Rx Periapical / Bite-Wing</label>
+            <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="ds-check" value="ATM Comparativa"> ATM Comparativa</label>
+          </div>
+          <div class="p-3.5 rounded-xl border border-blue-200 bg-blue-50/40 space-y-2">
+            <p class="font-semibold text-xs text-blue-900 uppercase">2. Tomografía CBCT 3D</p>
+            <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="ds-check" value="CBCT 3D Maxilar Superior"> CBCT Maxilar Superior</label>
+            <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="ds-check" value="CBCT 3D Maxilar Inferior"> CBCT Maxilar Inferior</label>
+            <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="ds-check" value="CBCT Sectorizada Alta Resolución"> CBCT Sectorizada Alta Res.</label>
+            <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="ds-check" value="Escaneo Intraoral 3D (.STL)"> Escaneo Intraoral (.STL)</label>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <input type="text" id="ds-zone" placeholder="Piezas / Zona de interés (ej: Sector 46-47)" class="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs" />
+          <input type="text" id="ds-diag" placeholder="Diagnóstico presuntivo" class="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs" />
+        </div>
+        <div class="pt-2 flex flex-wrap justify-between items-center gap-2 border-t border-slate-100">
+          <span class="text-[11px] text-slate-500" id="ds-doctor-sign">Firma profesional</span>
+          <div class="flex gap-2">
+            <button onclick="sendDentalScanWhatsApp()" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">📲 Enviar WhatsApp</button>
+            <button onclick="printCleanDentalScan()" class="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">🖨️ Imprimir PDF Limpio</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Firma en Tablet / Consultorio -->
+  <div id="modal-portal" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-slate-50 rounded-3xl border-4 border-slate-900 shadow-2xl max-w-sm w-full overflow-hidden">
+      <div class="bg-blue-600 text-white px-5 py-4 flex items-center justify-between">
+        <div>
+          <p class="text-[10px] uppercase tracking-wider text-blue-100" id="portal-clinic-label">Conformidad en Consultorio</p>
+          <h3 id="portal-patient-name" class="font-bold text-base">—</h3>
+        </div>
+        <button onclick="closeModal('modal-portal')" class="text-white/80 hover:text-white text-lg">✕</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs max-h-[78vh] overflow-y-auto">
+        <div id="portal-next-appt" class="p-3 rounded-xl bg-white border border-slate-200"></div>
+        <div id="portal-balance-box" class="p-3 rounded-xl bg-white border border-slate-200"></div>
+        <div class="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+          <p class="font-semibold text-slate-800">✍️ Firma del Paciente con el dedo / lápiz</p>
+          <select id="portal-consent-type" class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 bg-slate-50">
+            <option>Conformidad de Presupuesto y Plan</option>
+            <option>Consentimiento Endodoncia / Conducto</option>
+            <option>Consentimiento Exodoncia / Cirugía</option>
+            <option>Consentimiento Colocación de Implantes</option>
+          </select>
+          <canvas id="sig-canvas" width="300" height="110" class="w-full bg-slate-50 border border-dashed border-slate-300 rounded-lg touch-none cursor-crosshair"></canvas>
+          <div class="flex justify-between items-center">
+            <button onclick="clearSignature()" class="text-slate-400 hover:text-slate-600 underline">Limpiar</button>
+            <button onclick="signDocumentSHA256()" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">Sellar SHA-256</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Certificado de Asistencia -->
+  <div id="modal-certificado" class="modal-backdrop hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4 text-sm">
+      <div class="flex justify-between items-center border-b border-slate-100 pb-3">
+        <h3 class="font-bold text-slate-900">Certificado Odontológico de Asistencia</h3>
+        <button onclick="closeModal('modal-certificado')" class="text-slate-400">✕</button>
+      </div>
+      <div id="cert-body" class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed space-y-2"></div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('modal-certificado')" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs">Cerrar</button>
+        <button onclick="printCleanCertificate()" class="px-4 py-1.5 rounded-lg bg-blue-600 text-white font-semibold text-xs">🖨️ Imprimir con Membrete</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script src="js/modulos.js"></script>
+  <script src="js/nube.js"></script>
+</body>
+</html>

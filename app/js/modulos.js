@@ -1,5 +1,5 @@
 // =========================================================================
-// ODONTOS v3.7 — MÓDULO OPERATIVO DE PRODUCCIÓN
+// ODONTOS · MÓDULOS OPERATIVOS (ex patch v3.7, ahora parte fija de la app)
 // Suma: 1) Gestión completa de Turnos (Editar/Reprogramar/Ausente/Eliminar)
 //       2) Cobro independiente de Saldos/Entregas (sin ensuciar Historia Clínica)
 //       3) Armador real de Presupuestos por Ítems (Descuento + PDF + WhatsApp)
@@ -252,7 +252,6 @@ window.deleteAppointmentConfirm = function() {
 };
 
 // Sobrescribir renderAgendaView para que cada bloque abra el gestor completo y pinte estado (Atendido / Ausente / Cancelado)
-const _origRenderAgenda = window.renderAgendaView;
 window.renderAgendaView = function() {
   const hours = ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00'];
   const weekDays = getWeekDates(agendaWeekOffset);
@@ -381,16 +380,7 @@ window.getPatientFinancials = function(patient) {
     const disc = Number(patient.quoteDiscountPct || 0);
     pendingEstimate = Math.round(subtotal * (1 - disc / 100));
   } else {
-    const crownPrice = (state.catalog.find(c => c.code === '04.02')?.price) || 420000;
-    const resinPrice = (state.catalog.find(c => c.code === '02.01')?.price) || 48000;
-    Object.values(patient.teeth || {}).forEach(t => {
-      if (t.crown === 'planned_blue') pendingEstimate += crownPrice;
-      if (t.surfaces) {
-        Object.values(t.surfaces).forEach(s => {
-          if (s === 'blue' || s === 'blue_planned' || s === 'defect') pendingEstimate += resinPrice;
-        });
-      }
-    });
+    pendingEstimate = odontogramaPendingItems(patient).reduce((acc, i) => acc + i.price, 0);
   }
   return { billed, paid, patientDebt, pendingEstimate, osDebt: Number(patient.osDebt || 0) };
 };
@@ -453,6 +443,67 @@ window.submitStandalonePayment = function(e) {
   render();
 };
 
+
+// =========================================================================
+// PRESUPUESTO CONECTADO AL ODONTOGRAMA
+// Lo que se marca en azul en la carta dental se convierte en ítems del presupuesto.
+// =========================================================================
+function odtCatalogItem(code) {
+  return (state.catalog || []).find(c => c.code === code) || null;
+}
+function odtToothKind(num) {
+  const n = Number(num) % 10;
+  const primary = Number(num) >= 51;
+  if (primary) return n >= 4 ? 'molar' : 'anterior';
+  if (n >= 6) return 'molar';
+  if (n >= 4) return 'premolar';
+  return 'anterior';
+}
+// Devuelve las prestaciones que marca el odontograma (pieza + código + precio)
+function odontogramaPendingItems(p) {
+  const out = [];
+  const add = (tooth, code, fallbackName, fallbackPrice) => {
+    const c = odtCatalogItem(code);
+    out.push({ key: tooth + '-' + code, tooth: String(tooth), code, name: c ? c.name : fallbackName, price: c ? Number(c.price || 0) : fallbackPrice, lab: c ? Number(c.lab || 0) : 0 });
+  };
+  Object.entries(p.teeth || {}).forEach(([num, t]) => {
+    if (!t) return;
+    if (t.crown === 'planned_blue') add(num, '04.02', 'Corona libre de metal Zirconio / E-Max', 420000);
+    if (t.root === 'endo_blue') {
+      const k = odtToothKind(num);
+      if (k === 'molar') add(num, '03.03', 'Endodoncia multirradicular (Molar)', 185000);
+      else if (k === 'premolar') add(num, '03.02', 'Endodoncia birradicular (Premolar)', 148000);
+      else add(num, '03.01', 'Endodoncia unirradicular', 125000);
+    }
+    const blueFaces = Object.values(t.surfaces || {}).filter(s => s === 'blue' || s === 'blue_planned' || s === 'defect').length;
+    if (blueFaces === 1) add(num, '02.01', 'Obturación resina simple (1 cara)', 48000);
+    else if (blueFaces === 2) add(num, '02.02', 'Obturación resina compuesta (2 caras)', 58000);
+    else if (blueFaces >= 3) add(num, '02.03', 'Reconstrucción coronaria compleja (3+ caras)', 74000);
+  });
+  return out.sort((a, b) => Number(a.tooth) - Number(b.tooth));
+}
+// Ítems del odontograma que todavía no están en el presupuesto
+function odontogramaMissingInQuote(p) {
+  const inQuote = new Set((p.quoteItems || []).map(q => q.odKey || (q.tooth + '-' + q.code)));
+  return odontogramaPendingItems(p).filter(i => !inQuote.has(i.key));
+}
+function addOdontogramaToQuote() {
+  const p = getPatientById(state.activePatientId);
+  if (!p) return;
+  const missing = odontogramaMissingInQuote(p);
+  if (!p.quoteItems) p.quoteItems = [];
+  missing.forEach((m, i) => p.quoteItems.push({
+    id: 'qi_' + Date.now().toString(36) + i, tooth: m.tooth, code: m.code, name: m.name, lab: m.lab, price: m.price,
+    status: 'pendiente', odKey: m.key
+  }));
+  saveState();
+  render();
+}
+function odtCurrentDoctorName() {
+  if (typeof currentSession !== 'undefined' && currentSession?.isCloud && currentSession.memberRole !== 'secretaria' && currentSession.displayName) return currentSession.displayName;
+  return state.clinicProfile?.ownerDoctor || '';
+}
+
 // Pestaña dedicada: ARMADOR DE PRESUPUESTO FORMAL POR ÍTEMS
 window.renderPresupuestoTab = function(p) {
   if (!p.quoteItems) p.quoteItems = [];
@@ -463,8 +514,19 @@ window.renderPresupuestoTab = function(p) {
   const discountAmount = Math.round(subtotal * (p.quoteDiscountPct / 100));
   const finalTotal = subtotal - discountAmount;
 
+  const fromOdonto = odontogramaMissingInQuote(p);
+  const fromOdontoTotal = fromOdonto.reduce((a, i) => a + i.price, 0);
+
   return `
     <div class="space-y-5">
+      ${fromOdonto.length ? `
+        <div class="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="text-xs text-blue-900">
+            <p class="font-semibold">🦷 El odontograma marca ${fromOdonto.length} prestación(es) que no están en este presupuesto (${formatARS(fromOdontoTotal)})</p>
+            <p class="text-blue-800/80 mt-0.5">${fromOdonto.slice(0, 4).map(i => `p.${i.tooth} ${i.name}`).join(' · ')}${fromOdonto.length > 4 ? ' · …' : ''}</p>
+          </div>
+          <button onclick="addOdontogramaToQuote()" class="shrink-0 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">+ Sumar al presupuesto</button>
+        </div>` : ''}
       <!-- Agregar ítem del catálogo al presupuesto -->
       <div class="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4 shadow-2xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -590,12 +652,21 @@ window.markQuoteItemDone = function(itemId) {
   const item = (p.quoteItems || []).find(i => i.id === itemId);
   if (!item) return;
   item.status = 'realizado';
+  // Si vino del odontograma, la pieza pasa de azul (a realizar) a rojo (ya hecho)
+  const t = p.teeth && p.teeth[item.tooth];
+  if (t) {
+    if (/^04\./.test(item.code) && t.crown === 'planned_blue') t.crown = 'red';
+    if (/^03\.0[1-3]/.test(item.code) && t.root === 'endo_blue') t.root = 'endo_red';
+    if (/^02\.0[1-3]/.test(item.code) && t.surfaces) {
+      Object.keys(t.surfaces).forEach(f => { if (['blue', 'blue_planned', 'defect'].includes(t.surfaces[f])) t.surfaces[f] = 'red'; });
+    }
+  }
 
   // Asentar automáticamente en Evoluciones con cargo a cuenta corriente (el cobro se hace con el botón Cobrar Saldo o en el acto)
   p.evolutions.unshift({
     id: 'ev_' + Date.now(),
     date: new Date().toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }),
-    doctor: state.clinicProfile.ownerDoctor,
+    doctor: odtCurrentDoctorName(),
     tooth: item.tooth,
     treatment: `${item.code} · ${item.name}`,
     note: 'Prestación completada desde Presupuesto aprobado.',
@@ -613,8 +684,12 @@ window.markQuoteItemDone = function(itemId) {
 
 window.sendDetailedBudgetWhatsApp = function() {
   const p = getPatientById(state.activePatientId);
-  const openItems = (p.quoteItems || []).filter(i => i.status !== 'realizado');
-  if (!openItems.length) return sendBudgetWhatsApp();
+  let openItems = (p.quoteItems || []).filter(i => i.status !== 'realizado');
+  if (!openItems.length && odontogramaMissingInQuote(p).length) {
+    addOdontogramaToQuote(); // arma el presupuesto con lo marcado en el odontograma
+    openItems = (p.quoteItems || []).filter(i => i.status !== 'realizado');
+  }
+  if (!openItems.length) return alert('Este paciente no tiene prestaciones pendientes en el presupuesto ni en el odontograma.');
 
   const subtotal = openItems.reduce((a, i) => a + Number(i.price || 0), 0);
   const disc = p.quoteDiscountPct || 0;
@@ -771,7 +846,16 @@ window.openPinSetup = function() {
   setTimeout(() => document.getElementById('pin-input').focus(), 80);
 };
 
+const ROLE_RANK = { secretaria: 0, profesional: 1, director: 2 };
+
 window.changeRole = function(newRole) {
+  // Con usuarios reales, nadie puede subir por encima del rol que le dio Dirección
+  const maxRole = (typeof odtMaxRole === 'function') ? odtMaxRole() : 'director';
+  if (ROLE_RANK[newRole] > ROLE_RANK[maxRole]) {
+    alert('Tu usuario tiene permisos de ' + (maxRole === 'secretaria' ? 'Secretaría' : 'Especialista') + '. Pedile a Dirección que cambie tu rol desde Equipo y Horarios.');
+    document.getElementById('role-selector').value = state.role;
+    return;
+  }
   // Si está en Secretaría y hay un PIN activo, exigir el PIN antes de subir permisos
   if (state.role === 'secretaria' && newRole !== 'secretaria' && state.directorPin) {
     pinFlowMode = 'unlock';

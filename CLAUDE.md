@@ -1,0 +1,38 @@
+# OdontOS · Plataforma de gestión odontológica (sobrinos)
+
+Contexto para cualquier persona (o IA) que trabaje en este repo. Si se decide algo nuevo con una clínica, anotalo acá.
+
+## Quiénes somos
+- **sobrinos** (agencia): Agustín y Gabi.
+- Vertical: clínicas y policonsultorios odontológicos de Mar del Plata, con flujo hacia centros de imágenes (Dental Scan).
+
+## Cómo está armado
+Sitio estático en Vercel (proyecto `proyecto-odon`). Cada push a `main` se publica solo; cada rama genera una vista previa.
+
+| Ruta | Archivo | Qué es |
+| --- | --- | --- |
+| `/` | `index.html` | Landing comercial |
+| `/app/` | `app/index.html` | La app (pantallas y modales) |
+| | `app/js/app.js` | Núcleo: estado, vistas y acciones |
+| | `app/js/modulos.js` | Turnos, cobros, presupuesto por ítems conectado al odontograma, PIN, recetas, IHOS, sala de espera |
+| | `app/js/nube.js` | Ingreso, usuarios por clínica, invitaciones y guardado en Supabase |
+| `/app/?demo=1` | | Abre directo la clínica demo (queda solo en ese navegador) |
+
+Sin build ni dependencias: Tailwind y supabase-js por CDN.
+
+## Usuarios y datos (Supabase `Proyecto-odontologico`)
+- `odt_clinics`, `odt_members` (rol: `director`, `profesional`, `secretaria`), `odt_invites` (código de 8 letras, un solo uso).
+- `odt_items`: cada paciente, turno, cobro, etc. es una fila con `version`. Se escribe solo con la función `odt_save_items`, que no pisa una versión más nueva: el navegador combina los cambios campo por campo.
+- Las placas Rx se guardan como ítems aparte (`kind = 'rx'`) para que guardar un paciente no suba todas sus imágenes.
+- Tablas viejas (`clinic_workspaces`, `clinics`, `profiles`, `patients`, `treatments`, `appointments`) quedan sin uso. Desde la pantalla "Tu usuario todavía no está en ninguna clínica" se puede recuperar un consultorio guardado en `clinic_workspaces`.
+
+## Cómo dar de alta una clínica
+1. La persona de Dirección entra a `/app/` → "Crear consultorio".
+2. En **Equipo y Horarios → Usuarios y accesos** invita por email y rol. Se genera un código.
+3. Cada invitado entra a `/app/` → "Tengo invitación", con ese email, una contraseña y el código.
+
+## Reglas para editar
+- **No reemplazar archivos enteros** con una versión generada aparte: así se perdieron recetas, IHOS y Dental Scan en noviembre. Pedir cambios puntuales.
+- Trabajar en una rama y revisar la vista previa antes de pasar a `main`.
+- Mantener la estética: Inter, azul `#2563EB`, tarjetas blancas `rounded-2xl` con borde `slate-200`.
+- Fechas visibles en formato argentino (dd/mm).
