@@ -164,16 +164,22 @@ function odtMerge3(base, local, remote) {
   if (byId(local) && byId(remote) && (base == null || byId(base))) {
     const bm = new Map((base || []).map(x => [x.id, x]));
     const lm = new Map(local.map(x => [x.id, x]));
-    const rm = new Map(remote.map(x => [x.id, x]));
+    // Se parte del orden de la nube y se suman mis altas en el lugar donde las puse
     const out = [];
-    const seen = new Set();
-    [...local, ...remote].forEach(x => {
-      if (seen.has(x.id)) return;
-      seen.add(x.id);
-      const inB = bm.has(x.id), inL = lm.has(x.id), inR = rm.has(x.id);
-      if (inL && inR) out.push(odtMerge3(bm.get(x.id), lm.get(x.id), rm.get(x.id)));
-      else if (inL && !inR) { if (!inB || !odtEq(lm.get(x.id), bm.get(x.id))) out.push(odtClone(lm.get(x.id))); }
-      else if (!inL && inR) { if (!inB || !odtEq(rm.get(x.id), bm.get(x.id))) out.push(odtClone(rm.get(x.id))); }
+    remote.forEach(r => {
+      const inB = bm.has(r.id), inL = lm.has(r.id);
+      if (inL) out.push(odtMerge3(bm.get(r.id), lm.get(r.id), r));
+      else if (!inB || !odtEq(r, bm.get(r.id))) out.push(odtClone(r)); // lo borré yo, salvo que allá lo hayan cambiado
+    });
+    local.forEach((l, i) => {
+      if (out.some(x => x.id === l.id)) return;
+      if (bm.has(l.id) && odtEq(l, bm.get(l.id))) return; // allá lo borraron y yo no lo toqué
+      let at = 0;
+      for (let k = i - 1; k >= 0; k--) {
+        const idx = out.findIndex(x => x.id === local[k].id);
+        if (idx >= 0) { at = idx + 1; break; }
+      }
+      out.splice(at, 0, odtClone(l));
     });
     return out;
   }
